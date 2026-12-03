@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas to talk through
+    url: https://github.com/lbaker2/dungeons/discussions
+    about: How do I, would it make sense to, have you thought about. Start a discussion instead of an issue.

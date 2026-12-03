@@ -1,0 +1,32 @@
+name: Idea for the game
+description: A new class, mechanic, skill or rule for the campaign.
+title: "[Idea]: "
+labels: ["idea"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem in real work
+      description: What goes wrong or feels bad when building software with agents today. Ideas that start from a real problem get picked up first.
+      placeholder: The party commits to a plan nobody has checked against how the system actually behaves.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea, in the game
+      description: How it would show up at the table. Which class or stage, what it costs, how it's rolled or earned.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: What it might cost
+      description: Extra turns, tokens, steps for the player, or rules that could be gamed.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues and discussions for this idea.
+          required: true

@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in the plugin doesn't work the way the README says it should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't paste API keys, tokens or anything from your keyring. If you include part of `.dungeons/ledger.md`, read it first: it records your quest names and notes.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: I ran /dungeons:war-table with my initiative and the Map tab stayed empty.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands or prompts, in order.
+      placeholder: |
+        1. /dungeons:campaign add invites to the team page
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - The dungeon table pane, dice or ledger
+        - The war table or Linear
+        - The ready check or enchantments
+        - The crystal ball or Jev
+        - Levels, XP, the Round Table or the Forge
+        - A class agent or skill
+        - Install or setup
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where you ran it
+      options:
+        - Claude Code in a terminal
+        - Claude Code desktop app
+        - A cloud session
+        - Somewhere else
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Your Claude Code version (claude --version) and the plugin's commit if you know it.
+      placeholder: Claude Code 2.1.335, dungeons at dd7c121
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup check
+      description: The output of /dungeons:setup, if you can run it.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open and closed issues for this.
+          required: true
+        - label: I removed any keys, tokens and private details from this report.
+          required: true
