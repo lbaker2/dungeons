@@ -19,8 +19,8 @@ export const LEVELS: Level[] = [
   { level: 5, title: 'Legend', xp: 1000, maxDc: 30, unlocks: [], note: 'Legendary quests: live migrations and multi-service work' },
 ]
 
-// Always at the table, whatever the level: the saves, the boss and the DM.
-export const ALWAYS = ['paladin', 'boss', 'dungeon-master']
+// Always at the table, whatever the level: the saves, the boss, the DM and the crystal ball.
+export const ALWAYS = ['paladin', 'boss', 'dungeon-master', 'crystal-ball']
 
 // The most buff slots a class can ever hold. A party holds one slot per level
 // up to this cap. The Paladin's extra lenses start at level 3.

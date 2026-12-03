@@ -493,3 +493,71 @@ test("the player's enchantments ride the Fighter's blade into the ready check an
   const state = await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)
   expect(String(state.result)).not.toMatch(/Reuse the mailer/)
 })
+
+const PLANNED = {
+  tool: 'mcp__dungeons__plan_rooms',
+  rooms: [
+    { id: 'r1', name: 'Invite endpoint', dc: 8 },
+    { id: 'r2', name: 'Invite email', dc: 8 },
+  ],
+} as never
+
+test('without Jev the crystal ball falls back to its seer, and played rooms score every estimate', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call(PLANNED)
+
+  const dark = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
+  expect(String(dark.result)).toMatch(/stays dark: Jev isn't set up/)
+  expect(String(dark.result)).toMatch(/dispatch dungeons:crystal-ball/)
+  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:crystal-ball', description: 'Read the rooms', prompt: 'x' })).deny).toBeUndefined()
+
+  const read = await $.tool.call({
+    tool: 'mcp__dungeons__gaze',
+    seer: 'Sonnet',
+    readings: [
+      { id: 'r1', chance: 90, why: 'Routes like it exist.' },
+      { id: 'r2', chance: 35, why: 'No mailer setup found.' },
+    ],
+  } as never)
+  expect(String(read.result)).toMatch(/Sonnet; Cloudy, 0 rooms scored/)
+  expect(String(read.result)).toMatch(/r2 Invite email: ball 35%, Wizard \d+% · a wide gap/)
+
+  const check = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 85 }, { id: 'r2', confidence: 80 }] } as never)
+  expect(String(check.result)).toMatch(/r2 Invite email: .*Ball 35%.* → ready/)
+
+  const scored = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r1', cleared: true }, { id: 'r2', cleared: false }] } as never)
+  expect(String(scored.result)).not.toMatch(/Warning/)
+  const again = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r2', cleared: true }] } as never)
+  expect(String(again.result)).not.toMatch(/Warning/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Sonnet · Cloudy, 2 rooms scored/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('Jev reads the rooms when set up, and a clear ball can send a room back', { options: { jev_endpoint: 'https://jev.example/run', jev_token: 'tok' } }, async ($, on) => {
+  let sent = ''
+  on('http.fetch', (_, e) => {
+    sent = String(e.init?.body ?? '')
+    const p = sent.includes('Invite email') ? 0.3 : 0.92
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ result: { answers: { clears: { type: 'noul', noul: p } } }, success: true }) } }
+  })
+  // Thirty played rooms where the ball was better calibrated than the party.
+  const calibration = Array.from({ length: 30 }, (_, i) => ({ quest: 'q', room: `x${i}`, cleared: i % 3 !== 0, wizard: 0.8, fighter: 0.8, ball: i % 3 !== 0 ? 0.9 : 0.2, seer: 'Jev', at: 0 }))
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [], calibration } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call(PLANNED)
+
+  const read = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
+  expect(String(read.result)).toMatch(/Jev; Clear, 30 rooms scored/)
+  expect(String(read.result)).toMatch(/r1 Invite endpoint: ball 92%/)
+  expect(sent).toMatch(/"model":"typesafe\/jev"/)
+  expect(sent).toMatch(/"type":"noul"/)
+
+  const check = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 85 }, { id: 'r2', confidence: 85 }] } as never)
+  expect(String(check.result)).toMatch(/r1 Invite endpoint: .* → ready/)
+  expect(String(check.result)).toMatch(/r2 Invite email: .* → re-plan: The crystal ball, proven on 30 rooms, reads 30%/)
+})

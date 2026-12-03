@@ -167,6 +167,21 @@ export const SHEETS: Sheet[] = [
     base: [],
   },
   {
+    key: 'crystal-ball',
+    name: 'The Crystal Ball',
+    role: 'Blind estimator',
+    kind: 'npc',
+    stats: [1, 1, 20, 14, 18, 3],
+    abilities: [
+      { name: 'Gaze', text: 'One number per room: the chance it clears first time.' },
+      { name: 'Blind', text: 'Never sees the Wizard’s odds or the Fighter’s confidence.' },
+      { name: 'Clarity', text: 'Cloudy, hazy, then clear as its track record proves out.' },
+    ],
+    signature: 'Jev reads it when set up; a different model when not.',
+    weakness: 'Advisory until it has earned the party’s trust.',
+    base: [],
+  },
+  {
     key: 'boss',
     name: 'The Boss',
     role: 'Adversarial reviewer',

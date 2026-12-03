@@ -31,6 +31,24 @@ export type Campaign = {
   readiness: Readiness | null
   // The player's own knowledge on the Fighter's blade, for this quest only.
   enchantments: Enchantment[]
+  // The crystal ball's blind readings of the planned rooms, and the rooms already scored.
+  readings: Reading[]
+  resolved: string[]
+}
+
+// One look into the crystal ball: the chance the Fighter clears a room on the first attempt.
+export type Reading = { id: string; chance: number; seer: string; why: string }
+
+// A played room, scored against every estimate made of it before the crawl.
+export type CalRecord = {
+  quest: string
+  room: string
+  cleared: boolean
+  wizard: number
+  fighter?: number
+  ball?: number
+  seer?: string
+  at: number
 }
 
 // An enchantment: the player's words, binding on the party for this quest.
@@ -122,6 +140,8 @@ export type Progress = {
   levelUp: number | null
   classes: Record<string, ClassRecord>
   roundTables: RoundTable[]
+  // Every played room with its estimates: the crystal ball's track record.
+  calibration?: CalRecord[]
 }
 
 export type Roll = {

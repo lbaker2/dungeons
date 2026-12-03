@@ -15,5 +15,26 @@
     "dice"
   ],
   "types": "./types/index.d.ts",
-  "license": "MIT"
+  "license": "MIT",
+  "userConfig": {
+    "jev_endpoint": {
+      "type": "string",
+      "title": "Jev endpoint",
+      "description": "The URL that runs Jev for the crystal ball, such as https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run. Leave blank to use the fallback seer.",
+      "default": ""
+    },
+    "jev_token": {
+      "type": "string",
+      "title": "Jev API token",
+      "description": "The bearer token for the Jev endpoint, such as a Cloudflare API token with Workers AI access.",
+      "sensitive": true,
+      "default": ""
+    },
+    "jev_model": {
+      "type": "string",
+      "title": "Jev model",
+      "description": "The model name the endpoint expects.",
+      "default": "typesafe/jev"
+    }
+  }
 }

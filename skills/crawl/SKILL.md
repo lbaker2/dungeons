@@ -14,7 +14,8 @@ description: The build stage of a Dungeons & Deployments campaign. The Fighter c
    - **Retreat or a natural 1**: go to dungeons:retreat.
    - **Critical success**: ask the player whether to skip the room the shortcut makes unnecessary.
    - **An enchantment breaks**: the Fighter stops and reports that one is wrong or impossible. Put it to the player. Lift it (`enchant` with `lift`) only on their word, or keep it and re-plan the room.
-6. Between rooms, show the player progress in a line: rooms cleared of total, last roll, anything surprising.
+6. **Score the room** as soon as it's settled, with `campaign_update` `roomResults`: `cleared: true` if it was built and met its done condition on the first attempt, `false` if it needed a retreat. This scores the Wizard, the Fighter and the crystal ball on it, and it's how the ball earns its clarity. Score honestly, never to flatter an estimate.
+7. Between rooms, show the player progress in a line: rooms cleared of total, last roll, anything surprising.
 
 The plugin holds the Fighter at the door until the ready check has passed (dungeons:scout). If it holds, go back and finish the check rather than working around it.
 

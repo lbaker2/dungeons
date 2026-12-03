@@ -30,6 +30,10 @@ Run them in order. Each has its own skill with the details; follow it when you r
 
 At any stage, a retreat outcome or a natural 1 sends the party to dungeons:retreat.
 
+## The crystal ball
+
+Before the ready check, look into the crystal ball (`gaze`): a blind estimate of each room from a model outside the party, Jev when the player has set it up and **dungeons:crystal-ball** (Sonnet) when not. Never show it the Wizard's odds or the Fighter's confidence. Score every played room with `campaign_update` `roomResults`. The ball is cloudy, then hazy, and turns clear once it has read 30 played rooms and is better calibrated than the party; only a clear ball can send a room back. dungeons:scout has the details.
+
 ## Enchantments
 
 The player can put their own knowledge on the Fighter's blade for this quest with `enchant`: a constraint or a fact only they know. It takes no buff slot, binds the Fighter, Cleric and Paladin, and counts at the ready check. Only the player enchants, three at most; dungeons:scout has the rules.

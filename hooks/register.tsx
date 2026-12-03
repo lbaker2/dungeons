@@ -7,6 +7,7 @@ import type {
   CampaignMap,
   Milestone,
   Edge,
+  CalRecord,
   Enchantment,
   FogTile,
   LedgerEntry,
@@ -16,6 +17,7 @@ import type {
   Path,
   PlannedRoom,
   Progress,
+  Reading,
   Proposal,
   ReadyRoom,
   Roll,
@@ -27,6 +29,7 @@ import type {
   View,
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
+import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import {
   ALWAYS,
   LEVELS,
@@ -52,7 +55,7 @@ import {
 // an earlier version stored, which outlives a reload.
 // ---------------------------------------------------------------------------
 
-const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-7' })
+const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-8' })
 const rolls = atom({ plugin: 'dungeons', key: 'rolls' } as const, [], { shape: 'rolls-1' })
 const paths = atom({ plugin: 'dungeons', key: 'paths' } as const, [], { shape: 'paths-1' })
 const ledger = atom({ plugin: 'dungeons', key: 'ledger' } as const, [], { shape: 'ledger-1' })
@@ -68,6 +71,12 @@ const PLUGIN = 'dungeons'
 const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
 const LEDGER_FILE = '.dungeons/ledger.md'
 const ORACLE_VISITS = 3
+// The crystal ball's seer. Jev when the player set an endpoint and token; a
+// fallback agent otherwise. Set from the plugin's options at load.
+let jev = { endpoint: '', token: '', model: 'typesafe/jev' }
+const BALL_FALLBACK = `${'dungeons'}:crystal-ball`
+const CALIBRATION_FILE = '.dungeons/calibration.jsonl'
+
 // A blade holds three enchantments. Past that, it's a spec: take it to the tavern.
 const MAX_ENCHANTMENTS = 3
 // The classes that carry the enchantments into their turn, and what each does with them.
@@ -211,6 +220,78 @@ function enchantmentBrief(c: Campaign, lead: string): string {
   return ['## Enchantments on the blade', 'These come from the player and bind this quest. ' + lead, ...lines].join('\n')
 }
 
+// Asks Jev one yes-or-no question per room and reads back its probability.
+// Returns the readings, or why the ball stayed dark.
+async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec: string }[]): Promise<Reading[] | string> {
+  if (!jev.endpoint || !jev.token) return 'Jev isn\'t set up (no endpoint or token in the plugin\'s options).'
+  const hidden = c.fog.filter(t => t.status === 'hidden').map(t => t.text)
+  const out: Reading[] = []
+  for (const room of rooms) {
+    const name = c.rooms.find(r => r.id === room.id)?.name ?? room.id
+    const body = JSON.stringify({
+      model: jev.model,
+      input: {
+        state: {
+          quest: c.quest,
+          winCondition: c.winCondition,
+          room: name,
+          spec: room.spec,
+          playerConstraints: enchantmentsOn(c.enchantments, room.id).map(x => x.text),
+          unconfirmedAssumptions: hidden,
+        },
+        questions: {
+          clears: {
+            type: 'noul',
+            instructions: 'Will an AI coding agent build this room and meet its done condition on the first attempt?',
+            criteria: {
+              true: 'The room is built and meets its done condition on the first attempt, with no retreat to an earlier save point.',
+              false: 'The first attempt fails, stalls, or has to retreat and try again.',
+            },
+          },
+        },
+      },
+    })
+    let res
+    try {
+      res = await $.http.fetch(jev.endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${jev.token}` },
+        body,
+        timeoutMs: 20000,
+      })
+    } catch (err) {
+      return `Jev couldn't be reached: ${err instanceof Error ? err.message.slice(0, 120) : 'no answer'}.`
+    }
+    if (!res.ok) return `Jev answered ${res.status}.`
+    let p: unknown
+    try {
+      const j = JSON.parse(res.text) as { result?: { answers?: Record<string, { noul?: unknown }> }; answers?: Record<string, { noul?: unknown }> }
+      p = (j.result?.answers ?? j.answers)?.clears?.noul
+    } catch {
+      return 'Jev\'s answer wasn\'t JSON.'
+    }
+    if (typeof p !== 'number' || !(p >= 0 && p <= 1)) return 'Jev\'s answer had no probability for the room.'
+    out.push({ id: room.id, chance: p, seer: 'Jev', why: '' })
+  }
+  return out
+}
+
+// Appends played rooms to the calibration file, the crystal ball's training data.
+async function appendCalibration($: EngineInterface, records: CalRecord[]): Promise<void> {
+  if (records.length === 0) return
+  let prior = ''
+  try {
+    prior = await $.fs.read(CALIBRATION_FILE)
+  } catch {
+    prior = ''
+  }
+  try {
+    await $.fs.write(CALIBRATION_FILE, prior + records.map(r => JSON.stringify(r)).join('\n') + '\n')
+  } catch {
+    // The record still lives in the store.
+  }
+}
+
 function storeKey(name: string): string {
   return `${name}:${cwd}`
 }
@@ -234,6 +315,8 @@ function blankCampaign(): Campaign {
     rooms: [],
     readiness: null,
     enchantments: [],
+    readings: [],
+    resolved: [],
   }
 }
 
@@ -335,7 +418,12 @@ function upsertSkill(skills: SkillRecord[], name: string, patch: Partial<SkillRe
 // Module
 // ---------------------------------------------------------------------------
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  jev = {
+    endpoint: typeof options.jev_endpoint === 'string' ? options.jev_endpoint.trim() : '',
+    token: typeof options.jev_token === 'string' ? options.jev_token.trim() : '',
+    model: typeof options.jev_model === 'string' && options.jev_model.trim() ? options.jev_model.trim() : 'typesafe/jev',
+  }
   // --- Session ------------------------------------------------------------
 
   on('session.start', async ($, e, next) => {
@@ -590,6 +678,46 @@ export const register: Register = on => {
     })
 
     await $.tool.register({
+      name: 'gaze',
+      title: 'Crystal ball',
+      isDeferred: false,
+      description:
+        'Look into the crystal ball: a blind estimate, from a model outside the party, of the chance the Fighter clears each planned room on the first attempt. ' +
+        'Pass rooms with each one\'s spec (what it builds and its done condition), never the Wizard\'s DC or odds or the Fighter\'s confidence. Jev reads them when the player set it up; otherwise the result says to dispatch dungeons:crystal-ball, which reads them and calls gaze with readings. ' +
+        'The ball is advisory until its track record proves it: score every played room with campaign_update roomResults.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          rooms: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'The room id from the plan.' },
+                spec: { type: 'string', description: 'What the room builds and its done condition. No odds.' },
+              },
+              required: ['id', 'spec'],
+            },
+          },
+          readings: {
+            type: 'array',
+            description: 'For the fallback seer: its own reading of each room.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                chance: { type: 'integer', minimum: 0, maximum: 100, description: 'Chance in percent the Fighter clears it on the first attempt.' },
+                why: { type: 'string', description: 'One line.' },
+              },
+              required: ['id', 'chance'],
+            },
+          },
+          seer: { type: 'string', description: 'For the fallback seer: the model reading, such as Sonnet.' },
+        },
+      },
+    })
+
+    await $.tool.register({
       name: 'enchant',
       title: 'Enchant',
       isDeferred: false,
@@ -706,6 +834,15 @@ export const register: Register = on => {
           milestone: {
             type: 'string',
             description: 'The tavern door: the id of the milestone on the campaign map that this quest moves, or "side" for a side quest.',
+          },
+          roomResults: {
+            type: 'array',
+            description: 'After a planned room is played: cleared on the first attempt (true) or it needed a retreat (false). Scores the Wizard, the Fighter and the crystal ball on it.',
+            items: {
+              type: 'object',
+              properties: { id: { type: 'string' }, cleared: { type: 'boolean' } },
+              required: ['id', 'cleared'],
+            },
           },
           stage: { type: 'string', enum: STAGES.map(s => s.id) },
           party: {
@@ -882,6 +1019,8 @@ export const register: Register = on => {
       c.rooms = []
       c.readiness = null
       c.enchantments = []
+      c.readings = []
+      c.resolved = []
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
     }
@@ -990,6 +1129,40 @@ export const register: Register = on => {
     }
     const note = str(a.note, 400)
     if (note) notes.push(note)
+
+    const scored: CalRecord[] = []
+    if (Array.isArray(a.roomResults)) {
+      const now = await $.clock.now()
+      for (const x of a.roomResults) {
+        if (typeof x !== 'object' || x === null) continue
+        const rec = x as Record<string, unknown>
+        const id = str(rec.id, 20)
+        const room = c.rooms.find(r => r.id === id)
+        if (!room) {
+          warnings.push(`There's no room ${id || '(blank)'} in the plan to score.`)
+          continue
+        }
+        if (c.resolved.includes(id)) continue
+        const cleared = rec.cleared === true
+        const fighter = c.readiness?.rooms.find(r => r.id === id)
+        const reading = c.readings.find(r => r.id === id)
+        scored.push({
+          quest: c.quest,
+          room: room.name,
+          cleared,
+          wizard: room.odds,
+          ...(fighter ? { fighter: fighter.confidence } : {}),
+          ...(reading ? { ball: reading.chance, seer: reading.seer } : {}),
+          at: now,
+        })
+        c.resolved = [...c.resolved, id]
+        notes.push(`scored **${room.name}**: ${cleared ? 'cleared on the first attempt' : 'needed a retreat'}`)
+      }
+      if (scored.length > 0) {
+        await update($, progress, p => ({ ...p, calibration: [...(p.calibration ?? []), ...scored].slice(-1000) }))
+        await appendCalibration($, scored)
+      }
+    }
 
     await update($, campaign, () => c)
     openPane($)
@@ -1271,13 +1444,13 @@ export const register: Register = on => {
         const dc = clampInt(x.dc, 1, 30, 10)
         return { id: str(x.id, 20) || `r${i + 1}`, name: str(x.name, 120) || `Room ${i + 1}`, dc, mod, odds: oddsOf(dc, mod, edgeOf(x.edge)) }
       })
-    await update($, campaign, cur => (cur ? { ...cur, rooms, readiness: null } : cur))
+    await update($, campaign, cur => (cur ? { ...cur, rooms, readiness: null, readings: [] } : cur))
     openPane($)
     await log($, 'Wizard', 'campaign', `planned ${rooms.length} rooms: ${rooms.map(r => `${r.id} ${r.name} (${pct(r.odds)})`).join(', ')}`)
     return {
       result: [
-        `${rooms.length} rooms planned. The last ready check is cleared.`,
-        'Next: the ready check. Dispatch dungeons:fighter with the spec and its buffs, but not these odds, and have it call ready_check.',
+        `${rooms.length} rooms planned. The last ready check and crystal ball readings are cleared.`,
+        'Next: look into the crystal ball (gaze, with each room\'s spec and none of these odds), then the ready check: dispatch dungeons:fighter with the spec and its buffs, but not these odds, and have it call ready_check.',
       ].join('\n'),
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
@@ -1303,6 +1476,7 @@ export const register: Register = on => {
     const slots = slotsFor('fighter', lvl.level)
     const answers = (Array.isArray(a.rooms) ? a.rooms : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
     const enchantments = c.enchantments ?? []
+    const clarity = clarityOf(prog.calibration ?? [])
     const checked: ReadyRoom[] = c.rooms.map(room => {
       const ans = answers.find(x => str(x.id, 20) === room.id)
       const cast = enchantmentsOn(enchantments, room.id).map(x => x.id)
@@ -1321,6 +1495,9 @@ export const register: Register = on => {
       } else if (confidence < 0.5 || gap > 0.2) {
         verdict = 'replan'
         why = `${gap > 0.2 ? `The Wizard rated it ${pct(room.odds)}, the Fighter ${pct(confidence)}. ` : ''}${why}`.trim()
+      } else if (clarity.label === 'Clear' && (c.readings.find(r => r.id === room.id)?.chance ?? 1) < CLEAR_VETO) {
+        verdict = 'replan'
+        why = `The crystal ball, proven on ${clarity.read} rooms, reads ${pct(c.readings.find(r => r.id === room.id)?.chance ?? 0)}.${why ? ` ${why}` : ''}`
       } else if (missing.length > 0) {
         verdict = 'needs-buff'
       }
@@ -1347,7 +1524,8 @@ export const register: Register = on => {
       ready ? 'Ready check passed: every room is ready. The crawl can start.' : 'Ready check not passed. The crawl waits.',
       ...checked.map(r => {
         const gap = Math.round((r.wizardOdds - r.confidence) * 100)
-        const head = `${r.id} ${r.name}: Wizard ${pct(r.wizardOdds)}, Fighter ${pct(r.confidence)} (gap ${gap > 0 ? '+' : ''}${gap})${r.enchantments.length ? ` ✦ ${r.enchantments.join(', ')}` : ''}`
+        const ball = c.readings.find(x => x.id === r.id)
+        const head = `${r.id} ${r.name}: Wizard ${pct(r.wizardOdds)}, Fighter ${pct(r.confidence)} (gap ${gap > 0 ? '+' : ''}${gap})${ball ? `, Ball ${pct(ball.chance)}` : ''}${r.enchantments.length ? ` ✦ ${r.enchantments.join(', ')}` : ''}`
         if (r.verdict === 'ready') return `${head} → ready`
         if (r.verdict === 'needs-buff') return `${head} → needs a buff: ${r.missing.join(', ')}. Grant it at the muster (campaign_update party) if a slot is free, or forge one (dungeons:forge-buff), then check this room again.`
         return `${head} → re-plan: ${r.note || 'the confidence is too low'}. Send it back to the Wizard to split or re-rate (plan_rooms), then check again.`
@@ -1361,6 +1539,63 @@ export const register: Register = on => {
         : []),
     ].filter(Boolean)
     return { result: lines.join('\n') }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  // --- The crystal ball: a blind estimate from outside the party ----------
+
+  on('tool.run', { tool: 'mcp__dungeons__gaze' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    if (c.rooms.length === 0) return { result: 'No rooms are planned. The Wizard records them with plan_rooms, then the ball reads them.' }
+    const planned = new Set(c.rooms.map(r => r.id))
+    const objs = (v: unknown) => (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+    let readings: Reading[]
+    const given = objs(a.readings)
+    if (given.length > 0) {
+      const seer = str(a.seer, 30) || 'Sonnet'
+      readings = given
+        .map(x => ({ id: str(x.id, 20), chance: clampInt(x.chance, 0, 100, 50) / 100, seer, why: str(x.why, 160) }))
+        .filter(r => planned.has(r.id))
+    } else {
+      const rooms = objs(a.rooms)
+        .map(x => ({ id: str(x.id, 20), spec: str(x.spec, 4000) }))
+        .filter(r => planned.has(r.id))
+      if (rooms.length === 0) return { result: `Pass each planned room with its spec as rooms (${[...planned].join(', ')}), or the fallback seer's readings.` }
+      const got = await askJev($, c, rooms)
+      if (typeof got === 'string') {
+        await log($, 'Crystal ball', 'turn', `stays dark: ${got}`)
+        return {
+          result: [
+            `The ball stays dark: ${got}`,
+            `Fall back: dispatch ${BALL_FALLBACK} with the quest, the win condition and each room's spec, and none of the Wizard's odds or the Fighter's confidence. It reads every room and calls gaze with its readings.`,
+          ].join('\n'),
+        }
+      }
+      readings = got
+    }
+    if (readings.length === 0) return { result: `None of those rooms are in the plan (${[...planned].join(', ')}).` }
+    const merged = [...c.readings.filter(r => !readings.some(n => n.id === r.id)), ...readings]
+    await update($, campaign, cur => (cur ? { ...cur, readings: merged } : cur))
+    openPane($)
+    const prog = await read($, progress)
+    const clarity = clarityOf(prog.calibration ?? [])
+    const seer = readings[0]?.seer ?? 'The ball'
+    const nameOf = (id: string) => c.rooms.find(r => r.id === id)?.name ?? id
+    await log($, 'Crystal ball', 'turn', `${seer} reads ${readings.map(r => `${nameOf(r.id)} ${pct(r.chance)}`).join(', ')}`)
+    return {
+      result: [
+        `The crystal ball (${seer}; ${clarity.label}, ${clarity.read} rooms scored so far) reads:`,
+        ...readings.map(r => {
+          const room = c.rooms.find(x => x.id === r.id)
+          const gap = room ? Math.round((room.odds - r.chance) * 100) : 0
+          return `${r.id} ${nameOf(r.id)}: ball ${pct(r.chance)}, Wizard ${room ? pct(room.odds) : '–'}${Math.abs(gap) >= 25 ? ' · a wide gap: worth a Hermit question or a scout before the crawl' : ''}${r.why ? ` · ${r.why}` : ''}`
+        }),
+        clarity.label === 'Clear'
+          ? `The ball is clear: proven on ${clarity.read} rooms and better calibrated than the party. A room it reads below ${pct(CLEAR_VETO)} goes back for a re-plan at the ready check.`
+          : 'The ball is advisory until its track record proves it. Show the player the gaps, and score every played room with campaign_update roomResults.',
+      ].join('\n'),
+    }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- Enchantments: the player's own knowledge on the Fighter's blade ------
@@ -1941,6 +2176,28 @@ export const register: Register = on => {
           {levelBar}
 
           <Box flexDirection="column">
+            <Text bold>The crystal ball</Text>
+            {(() => {
+              const cl = clarityOf(prog.calibration ?? [])
+              return (
+                <Box flexDirection="column">
+                  <Text wrap="wrap">
+                    <Text color={cl.label === 'Clear' ? 'success' : cl.label === 'Hazy' ? 'warning' : undefined} dimColor={cl.label === 'Cloudy'}>
+                      {cl.label}
+                    </Text>
+                    <Text dimColor>
+                      {' '}· {cl.read} rooms read and played · {jev.endpoint && jev.token ? 'Jev' : 'fallback seer'}
+                    </Text>
+                  </Text>
+                  <Text dimColor wrap="wrap">
+                    Brier (lower is better, 0.25 is a coin flip): Ball {brierText(cl.ball)} · Wizard {brierText(cl.wizard)} · Fighter {brierText(cl.fighter)}
+                  </Text>
+                </Box>
+              )
+            })()}
+          </Box>
+
+          <Box flexDirection="column">
             <Text bold>The ladder</Text>
             {LEVELS.map(l => {
               const reached = l.level <= lvl.level
@@ -2126,6 +2383,11 @@ export const register: Register = on => {
                 <Text color="error">not ready</Text>
               )}
             </Text>
+            {(c.readings ?? []).length > 0 && (
+              <Text dimColor>
+                {'  '}🔮 {c.readings[0]?.seer} · {clarityOf(prog.calibration ?? []).label}, {clarityOf(prog.calibration ?? []).read} rooms scored
+              </Text>
+            )}
             {c.rooms.map(room => {
               const rr = c.readiness?.rooms.find(x => x.id === room.id)
               const icon = !rr ? '·' : rr.verdict === 'ready' ? '✓' : rr.verdict === 'needs-buff' ? '◇' : '↺'
@@ -2137,6 +2399,7 @@ export const register: Register = on => {
                   <Text dimColor>
                     {' '}W {pct(room.odds)}
                     {rr ? ` · F ${pct(rr.confidence)}` : ''}
+                    {(c.readings ?? []).some(x => x.id === room.id) ? ` · B ${pct((c.readings ?? []).find(x => x.id === room.id)?.chance ?? 0)}` : ''}
                     {enchantmentsOn(c.enchantments ?? [], room.id).length > 0 ? ` · ✦${enchantmentsOn(c.enchantments ?? [], room.id).length}` : ''}
                     {rr && rr.verdict === 'needs-buff' ? ` · needs ${rr.missing.join(', ')}` : ''}
                     {rr && rr.verdict === 'replan' ? ' · re-plan' : ''}
