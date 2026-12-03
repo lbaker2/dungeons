@@ -223,7 +223,7 @@ function enchantmentBrief(c: Campaign, lead: string): string {
 // Asks Jev one yes-or-no question per room and reads back its probability.
 // Returns the readings, or why the ball stayed dark.
 async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec: string }[]): Promise<Reading[] | string> {
-  if (!jev.endpoint || !jev.token) return 'Jev isn\'t set up (no endpoint or token in the plugin\'s options).'
+  if (!jev.endpoint || !jev.token) return 'Jev isn\'t set up (no endpoint or token in the plugin\'s options; /dungeons:setup says how).'
   const hidden = c.fog.filter(t => t.status === 'hidden').map(t => t.text)
   const out: Reading[] = []
   for (const room of rooms) {
@@ -1180,6 +1180,7 @@ export const register: Register = (on, options) => {
         ? [`Enchantments on the Fighter's blade: ${c.enchantments.map(x => `${x.id} “${x.text}”${x.rooms.length ? ` (${x.rooms.join(', ')})` : ''}`).join('; ')}`]
         : []),
       `Oracle: ${c.oracleVisits} of ${ORACLE_VISITS} visits left`,
+      `Crystal ball: ${jev.endpoint && jev.token ? 'Jev is set up' : jev.endpoint ? 'Jev has an endpoint but no token, so the fallback seer (dungeons:crystal-ball) reads' : 'the fallback seer (dungeons:crystal-ball) reads; Jev isn\'t set up'}`,
       `Milestone: ${c.milestone === 'side' ? 'side quest' : c.milestone || '(not linked yet: link it at the tavern door)'}`,
       `Party level ${lvl.level} (${lvl.title}), ${prog.xp} XP · quests up to DC ${lvl.maxDc}${c.questDc ? ` · this quest DC ${c.questDc}` : ''}`,
       ...(c.failedLoadouts.length > 0

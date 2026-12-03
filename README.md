@@ -2,23 +2,73 @@
 
 Run agentic software work as a D&D campaign. You're the player. The plugin gives you a party of class agents, buffs that are just skills, review lenses as saving throws, a Dungeon Master flow from the tavern to the merge, and a **dungeon table** pane where every decision's odds and dice rolls show up live, with a ledger that keeps itself.
 
+## Before you start
+
+| What | Needed for | Required? |
+|---|---|---|
+| **Claude Code** with mods | The dungeon table pane, dice, ledger and levels (the plugin's hooks module) | Yes. Without mods, the agents and skills still work, but there's no table. |
+| **git** | Save points: the Fighter commits after every room | Yes. Play inside a git repository. |
+| **A GitHub credential** | Installing, while this repository is private | Yes, for now: an SSH key, or `gh auth login` then `gh auth setup-git` |
+| **Linear** (MCP server or connector) | The war table, which reads your initiative, projects and milestones | Optional. Without it every quest is a side quest. |
+| **Jev** (endpoint and token) | The crystal ball's first-choice seer | Optional. Without it the ball falls back to Sonnet. |
+| **GitHub CLI** (`gh`, signed in) | The Bard opening the pull request at the return to town | Optional. Without it the Bard writes the PR description and you open the PR. |
+
+No API key goes into the plugin for Claude itself: it runs on your Claude Code sign-in.
+
 ## Install
 
-At the prompt of a Claude Code terminal session:
+1. **Install the plugin.** At the prompt of a Claude Code terminal session:
 
-```
-/plugin install dungeons --marketplace lbaker2/dungeons
-```
+   ```
+   /plugin install dungeons --marketplace lbaker2/dungeons
+   ```
 
-From a shell:
+   or from a shell:
 
-```
-claude plugin install dungeons --marketplace lbaker2/dungeons
-```
+   ```
+   claude plugin install dungeons --marketplace lbaker2/dungeons
+   ```
 
-Answer `y` to add the marketplace, then pick a scope (user is first). In the desktop app, where `/plugin` doesn't run: click + next to the prompt box, then Plugins, Add marketplace with `lbaker2/dungeons`, then Add plugin.
+   Answer `y` to add the marketplace, then pick a scope (user is first). Claude Code then asks for the plugin's options, all of them optional: press Enter to skip the Jev ones and set them later. In the desktop app, where `/plugin` doesn't run: click + next to the prompt box, then Plugins, Add marketplace with `lbaker2/dungeons`, then Add plugin.
 
-This repository is private: it installs only for people who can read it on GitHub and whose machine already has a git credential for github.com (an SSH key, or `gh auth login` then `gh auth setup-git`).
+2. **Connect Linear** (for the war table). The plugin only reads Linear, so the read-only endpoint is enough:
+
+   ```
+   claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly
+   ```
+
+   Then run `/mcp` in a session and sign in to Linear in the browser. There's no key to copy. If you'd rather use a personal API key (Linear: Settings, Security & access, Personal API keys; give it Read only):
+
+   ```
+   claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly --header "Authorization: Bearer $LINEAR_API_KEY"
+   ```
+
+   If Linear is already connected to your Claude account as a connector, skip this step: the war table uses whichever Linear tools the session has.
+
+3. **Set up Jev** (optional, for the crystal ball). See [Jev for the crystal ball](#jev-for-the-crystal-ball) below.
+
+4. **Check it.** In your project, run `/dungeons:setup`. It reports what's ready and what's missing, with the fix for each, and asks whether to commit the `.dungeons/` folder (the ledger and the ball's calibration file) or ignore it.
+
+5. **Play.** `/dungeons:war-table` to draw the campaign map from a Linear initiative, or `/dungeons:campaign` with a quest.
+
+### Jev for the crystal ball
+
+[Jev](https://developers.cloudflare.com/ai/models/typesafe/jev/) is TypeSafe's classification model. The plugin calls it through Cloudflare Workers AI.
+
+1. In the Cloudflare dashboard, copy your **Account ID** (on the account's overview page).
+2. Create an **API token** with Workers AI access (My Profile, API Tokens, Create Token, the Workers AI template).
+3. Save both in the plugin's options. Keep the token out of your shell history by reading it from a variable:
+
+   ```
+   claude plugin configure dungeons        # shows the options and which are unset
+   printf '{"jev_endpoint":"https://api.cloudflare.com/client/v4/accounts/%s/ai/run","jev_token":"%s"}' \
+     "$CF_ACCOUNT_ID" "$CF_API_TOKEN" | claude plugin configure dungeons --values-stdin
+   ```
+
+   The token is kept in Claude Code's secure storage, not in `settings.json`. Leave `jev_model` as `typesafe/jev` unless your endpoint names it differently. Another gateway that serves Jev works too if it takes the same request (`model`, then `input` with `state` and `questions`).
+4. Start a new session (or `/reload-plugins`) and run `/dungeons:setup`: the crystal ball line should say Jev is set up.
+
+Jev is in early access. If Cloudflare refuses the model, your account may need access first; until then the ball reads with Sonnet. If Jev ever fails mid-quest, the ball falls back to Sonnet for that reading and the ledger says why.
 
 ## What's inside
 
@@ -30,7 +80,7 @@ This repository is private: it installs only for people who can read it on GitHu
 | **The ledger** (pane tab + file) | Every agent turn, report, roll, stage change, buff grant, fog flip, commit and retreat, grouped by round (one round per prompt you send). Written to `.dungeons/ledger.md` in the project as well. You never maintain it. |
 | **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `plan_rooms` and `ready_check` run the ready check, `enchant` puts the player's own knowledge on the Fighter's blade, and `gaze` looks into the crystal ball. `map_update` and `milestone_reached` keep the campaign map. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
 | **Class agents** | `dungeons:rogue` (spikes, in a throwaway worktree), `dungeons:wizard` (plans and odds), `dungeons:fighter` (builds and commits), `dungeons:cleric` (tests and repair), `dungeons:paladin` (review lenses), `dungeons:ranger` (research and tracing), `dungeons:bard` (handoffs and PRs), `dungeons:boss` (adversarial review), `dungeons:oracle` (an advisor of few words, three visits per quest), `dungeons:hermit` (answers only with questions), `dungeons:crystal-ball` (the crystal ball's fallback seer), `dungeons:dungeon-master` (runs it all). |
-| **Stage skills** | `/dungeons:campaign` runs the whole flow. Each stage also works alone: `tavern`, `muster`, `scout`, `crawl`, `saves`, `boss-fight`, `town`, `retreat`. |
+| **Stage skills** | `/dungeons:campaign` runs the whole flow. Each stage also works alone: `tavern`, `muster`, `scout`, `crawl`, `saves`, `boss-fight`, `town`, `retreat`. `/dungeons:setup` checks what's installed and connected. |
 | **Lenses** | `lens-warding` (security) and `lens-law` (conventions) are always equipped by the Paladin; `lens-clarity` (accessibility) is granted on front-end terrain. Add your own lens skills the same way. |
 | **Rules** | `dice` holds the DC table, modifiers, advantage and outcomes. `levels` holds the ladder, XP and attunement. `forge-buff` helps you write a new buff skill; `round-table`, `reforge` and `identify` run the ritual, the forge and found loot. |
 
@@ -71,7 +121,7 @@ After the Wizard plans the rooms, the Fighter takes a turn before anything is bu
 
 The Wizard and the Fighter both belong to the party, so their estimates share its blind spots. The crystal ball is a third estimate from outside it. It sees each room's spec, never anyone's odds, and gives one number: the chance the Fighter clears that room on the first attempt.
 
-- **Jev first.** [Jev](https://developers.cloudflare.com/ai/models/typesafe/jev/), TypeSafe's classification model, answers a yes-or-no question with a calibrated probability, and costs a fraction of a cent per room. Set `jev_endpoint` (for Cloudflare Workers AI, `https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run`) and `jev_token` in the plugin's options, and `jev_model` if your endpoint names it differently.
+- **Jev first.** [Jev](https://developers.cloudflare.com/ai/models/typesafe/jev/), TypeSafe's classification model, answers a yes-or-no question with a calibrated probability, and costs a fraction of a cent per room. Set it up as in [Jev for the crystal ball](#jev-for-the-crystal-ball).
 - **Sonnet as fallback.** With no Jev, or when Jev doesn't answer, the DM dispatches `dungeons:crystal-ball`, an agent on `sonnet` that reads the specs and the code and gives its own number per room. Change `model:` in `agents/crystal-ball.md` to use another model.
 - **Clarity is earned.** After each room the DM records whether it was cleared on the first attempt. That scores the Wizard, the Fighter and the ball (Brier scores in the Vault tab), and every scored room is appended to `.dungeons/calibration.jsonl`, labelled data for training a classifier of your own later. The ball reads **cloudy** under 10 scored rooms, **hazy** after that, and **clear** at 30 once it's better calibrated than both the Wizard and the Fighter. Cloudy and hazy, it only advises. Clear, a room it reads below 50% goes back for a re-plan at the ready check.
 
@@ -140,7 +190,3 @@ A buff the party keeps needing can be written into a class's base sheet: add it 
 - **The boss** runs on `sonnet` so it isn't the same model as the party. Change `model:` in `agents/boss.md` to whatever differs from your main model, or point the boss-fight stage at an outside reviewer.
 - **Levels, XP and buff slots** live in `hooks/levels.ts`; the player sheets in `hooks/classes.ts`.
 - **The ledger file** is `.dungeons/ledger.md`. Commit it as the quest's story, or add `.dungeons/` to `.gitignore`.
-
-## Requirements
-
-The dungeon table and ledger are a Claude Code mod (a hooks module), so they need a Claude Code build with mods. The agents and skills work anywhere plugins do.

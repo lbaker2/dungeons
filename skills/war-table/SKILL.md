@@ -8,6 +8,10 @@ argument-hint: "[Linear initiative]"
 
 Before any quest, the party gathers around a map of the whole campaign. The map comes from Linear, read as it already is. Don't create or change anything in Linear, and don't ask the team for new labels or statuses, unless the player asks you to.
 
+## Before you start
+
+The map is read with Linear's tools (a Linear MCP server or connector). If none are available in this session, stop and tell the player how to connect one, from the plugin's README: in Claude Code, `claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly`, then `/mcp` to sign in. Don't draw a map from memory or guesswork.
+
 ## Session zero: draw the map
 
 1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. Read it with the Linear tools. The initiative is the **campaign**.
