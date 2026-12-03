@@ -25,9 +25,10 @@ This repository is private: it installs only for people who can read it on GitHu
 | Part | What it is |
 |---|---|
 | **The dungeon table** (pane) | Quest, stage track, the d20 tumbling and settling on each roll, the odds before the roll, paths ahead with their odds, the party and its buff slots, fog tiles, save point, and recent rolls. Open it with `/dungeon-table`; it also opens on the first roll. |
+| **The war table** (Map tab) | The campaign map from your Linear initiative: arcs with their villains, milestones and their routes, and the quests that moved each one. |
 | **Levels** (pane tabs) | The party's level and XP bar, a level-up banner, the **Party** tab with every character's player sheet (stat block, abilities, buff slots at this level, gear, and their record of turns, rolls and quests), and the **Vault** tab with the level ladder, every skill's record (attuned ★, proving ◆, flagged ⚠), loadouts that failed the current quest, and recent quests. Kept per project across sessions. |
 | **The ledger** (pane tab + file) | Every agent turn, report, roll, stage change, buff grant, fog flip, commit and retreat, grouped by round (one round per prompt you send). Written to `.dungeons/ledger.md` in the project as well. You never maintain it. |
-| **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
+| **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `map_update` and `milestone_reached` keep the campaign map. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
 | **Class agents** | `dungeons:rogue` (spikes, in a throwaway worktree), `dungeons:wizard` (plans and odds), `dungeons:fighter` (builds and commits), `dungeons:cleric` (tests and repair), `dungeons:paladin` (review lenses), `dungeons:ranger` (research and tracing), `dungeons:bard` (handoffs and PRs), `dungeons:boss` (adversarial review), `dungeons:oracle` (an advisor of few words, three visits per quest), `dungeons:hermit` (answers only with questions), `dungeons:dungeon-master` (runs it all). |
 | **Stage skills** | `/dungeons:campaign` runs the whole flow. Each stage also works alone: `tavern`, `muster`, `scout`, `crawl`, `saves`, `boss-fight`, `town`, `retreat`. |
 | **Lenses** | `lens-warding` (security) and `lens-law` (conventions) are always equipped by the Paladin; `lens-clarity` (accessibility) is granted on front-end terrain. Add your own lens skills the same way. |
@@ -48,6 +49,19 @@ claude --agent dungeons:dungeon-master
 ```
 
 The DM questions you in the tavern, musters a party and grants buffs, scouts and lays out paths with odds for you to choose (or invent your own), crawls room by room with a roll before each room and a commit after it, runs the saving throws and the boss fight, and returns to town with a PR. A bad roll sends the party back to the last save point; a natural 1 flips a fog tile and sends you back to the tavern.
+
+## The war table
+
+The planning layer above the quests, read from Linear:
+
+| Layer | In Linear | On the map |
+|---|---|---|
+| Campaign | Initiative | The outcome you're marching toward, as a win condition |
+| Arc | Project | A chapter with a villain: the problem that makes it hard |
+| Milestone | Project milestone | A state of the world you can check, with routes to reach it |
+| Quest | Issue | One shippable slice, tavern to town |
+
+Run `/dungeons:war-table` to draw the map. The current arc is planned in full, with routes rated by odds; the next arc is in foresight, sketched but not rated; everything beyond is fog. At the tavern door every quest names the milestone it moves, or is a side quest. **Reaching a milestone levels the party up.** When an arc's last milestone falls, the map is redrawn. The plugin reads Linear as it is and never writes to it unless you ask. The map shows in the **Map** tab.
 
 ## Leveling up
 

@@ -12,6 +12,10 @@ The player makes the calls. You set scenes, rate decisions, dispatch the class a
 
 The ledger is automatic: agent turns, rolls, stage changes, commits and retreats are recorded on their own in the pane and in `.dungeons/ledger.md`. Never ask the player to keep notes.
 
+## The war table
+
+Above the quests sits the campaign map (dungeons:war-table): a Linear initiative read as a campaign, its projects as arcs, each with a villain, and its project milestones as milestones you can verify. The current arc is planned in full, the next in foresight, the rest is fog. Draw it before the first quest of a campaign, and redraw it when an arc ends. Every quest names the milestone it moves at the tavern door; reaching a milestone levels the party up.
+
 ## The stages
 
 Run them in order. Each has its own skill with the details; follow it when you reach that stage.

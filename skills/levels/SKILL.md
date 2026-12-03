@@ -17,6 +17,8 @@ The party starts small and earns its way to harder dungeons. Progress is kept pe
 | 4 Champion | 600 | DC 18 | The Oracle, parallel Fighters |
 | 5 Legend | 1000 | DC 30 | Legendary quests: live migrations, multi-service work |
 
+**Milestones level the party too.** Reaching a milestone on the campaign map (dungeons:war-table) raises the party one level, on top of what quests pay.
+
 The Paladin, the Boss and the DM are at the table at every level. A locked class can't be mustered or dispatched: the plugin refuses it and says when it unlocks. Don't work around a lock; use an unlocked class.
 
 **Buff slots** grow by one per level, up to each class's cap (Bard 2; Rogue, Fighter, Cleric 3; Wizard, Ranger 4). The Paladin's extra lens slots start at level 3; Warding and Law are always on its base sheet.

@@ -10,8 +10,9 @@ description: The end of a Dungeons & Deployments quest. The Bard tells the tale 
 3. List the side quests (should-fix items past their rounds, nits, costs from "success at a cost" rolls) and offer to file them as tickets.
 4. Open the PR and add it to the merge queue only with the player's go-ahead.
 5. **Claim the XP** with `quest_result` `outcome: "victory"`, the number of `blockersCaught` by the saves and the boss, and `merged`. Buffs expire and equipped skills are credited on their own. If the party leveled up, tell the player what unlocked, and name any skill that became attuned.
-6. **Hold the Round Table** (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides, and approved changes go to the forge (dungeons:reforge).
-7. **Keep what you learned.** Beyond skill changes, ask the player, in one question, which of these to keep:
+6. **Check the milestone.** If the quest moved a milestone on the campaign map, check whether the milestone's check now holds. If it does and the player agrees, call `milestone_reached` with the evidence: the party levels up. After an arc's last milestone, go back to the war table (dungeons:war-table) to redraw the map.
+7. **Hold the Round Table** (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides, and approved changes go to the forge (dungeons:reforge).
+8. **Keep what you learned.** Beyond skill changes, ask the player, in one question, which of these to keep:
    - Lessons from the quest written into a skill, prompt or conventions file.
    - The boss's findings turned into a standing saving throw (a new lens), so that class of bug is checked every time.
    - An attuned buff the party needs on nearly every quest written into that class's base sheet (its agent file's `skills`), so it stops taking a slot.

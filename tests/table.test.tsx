@@ -19,6 +19,7 @@ function engine(on: On, store: Record<string, unknown> = {}) {
   on('command.register', () => ({ value: { command: 'dungeon-table' } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__dungeons__${e.name}` } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.call', () => ({ result: {} }))
   mock.store(on, store)
@@ -322,4 +323,69 @@ test('the Round Table proposes, the forge reforges, and a win tempers the skill 
   expect(await ui.find({ type: 'Text', text: /⚒ forged/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^ \+1$/ })).toBeTruthy()
   await ui.unmount()
+})
+
+test('the war table keeps planning depth, links quests to milestones, and a milestone levels the party', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 40, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const drawn = await $.tool.call({
+    tool: 'mcp__dungeons__map_update',
+    campaign: 'Teams self-serve billing',
+    outcome: 'A team admin can upgrade, pay and see usage without talking to us.',
+    source: 'Linear initiative: Self-serve billing',
+    arcs: [
+      {
+        id: 'a1',
+        name: 'Money moves',
+        villain: 'Trust',
+        status: 'current',
+        milestones: [
+          {
+            id: 'm1',
+            name: 'First paid invoice in production',
+            check: 'A real customer paid an invoice through Stripe.',
+            routes: [
+              { name: 'Hosted checkout', dc: 10, modifiers: [{ label: 'Done before', value: 2 }], chosen: true },
+              { name: 'Custom payment form', dc: 18 },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'a2',
+        name: 'Self-serve',
+        villain: 'Confusion',
+        status: 'next',
+        milestones: [{ id: 'm2', name: 'An upgrade with no ticket', routes: [{ name: 'In-app upgrade', dc: 12 }] }],
+      },
+      { id: 'a3', name: 'Usage and limits', villain: 'Scale', status: 'current', milestones: [{ id: 'm3', name: 'Metered billing' }] },
+    ],
+  } as never)
+  const text = String(drawn.result)
+  expect(text).toMatch(/Only one arc can be current\. Usage and limits became next\./)
+  expect(text).toMatch(/Only one arc gets foresight|Self-serve is in foresight/)
+
+  const linked = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Webhooks with retries', questDc: 10, milestone: 'm1' } as never)
+  expect(String(linked.result)).toMatch(/Milestone: m1/)
+  const bad = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', milestone: 'm9' } as never)
+  expect(String(bad.result)).toMatch(/There's no milestone m9/)
+
+  const won = await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'victory', merged: true } as never)
+  expect(String(won.result)).toMatch(/Check whether milestone m1 is now reached/)
+
+  const reached = await $.tool.call({ tool: 'mcp__dungeons__milestone_reached', id: 'm1', evidence: 'Invoice #1 paid.' } as never)
+  // 40 + 75 from the quest is 115 XP, level 2; the milestone lifts the party to level 3.
+  expect(String(reached.result)).toMatch(/LEVEL UP from a milestone: level 2 → 3 \(Veteran\)/)
+  expect(String(reached.result)).toMatch(/last milestone of Money moves/)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'tab-map' })
+    expect(await ui.find({ type: 'Text', text: /Teams self-serve billing/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /✓ First paid invoice in production/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /here be fog|foresight/ })).toBeTruthy()
+    await ui.press({ key: 'tab-table' })
+    await ui.unmount()
+  }
 })

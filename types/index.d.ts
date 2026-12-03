@@ -21,10 +21,28 @@ export type Campaign = {
   oracleVisits: number
   prophecies: Prophecy[]
   hermitQuestions: string[]
+  // The milestone this quest moves, by id on the campaign map, or 'side'.
+  milestone: string
   questDc: number
   failedLoadouts: string[][]
   completed: boolean
 }
+
+export type Route = { name: string; note: string; chosen: boolean; dc?: number; mod?: number; odds?: number }
+
+export type Milestone = { id: string; name: string; check: string; linear: string; status: 'open' | 'reached'; routes: Route[] }
+
+export type Arc = {
+  id: string
+  name: string
+  villain: string
+  // current: planned in full. next: foresight. fog: a name and a rumor. done: behind the party.
+  status: 'current' | 'next' | 'fog' | 'done'
+  linear: string
+  milestones: Milestone[]
+}
+
+export type CampaignMap = { campaign: string; outcome: string; source: string; arcs: Arc[] }
 
 export type Prophecy = { question: string; answer: string }
 
@@ -66,6 +84,7 @@ export type QuestRecord = {
   xp: number
   loadout: string[]
   retro: string
+  milestone?: string
 }
 
 export type ClassRecord = { turns: number; rolls: number; wins: number; quests: number; victories: number }
@@ -106,13 +125,13 @@ export type Path = {
 
 export type Tumble = { face: number; action: string; roller: string } | null
 
-export type View = 'table' | 'party' | 'vault' | 'ledger'
+export type View = 'table' | 'map' | 'party' | 'vault' | 'ledger'
 
 export type LedgerEntry = {
   round: number
   time: string
   actor: string
-  kind: 'turn' | 'roll' | 'scry' | 'campaign' | 'save' | 'xp' | 'forge' | 'loot' | 'table'
+  kind: 'turn' | 'roll' | 'scry' | 'campaign' | 'save' | 'xp' | 'forge' | 'loot' | 'table' | 'map'
   text: string
 }
 
@@ -128,6 +147,7 @@ declare module 'claude-code' {
       round: number
       progress: Shaped<Progress>
       sheet: string
+      map: Shaped<CampaignMap | null>
     }
   }
 }

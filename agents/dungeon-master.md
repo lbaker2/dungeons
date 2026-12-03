@@ -20,6 +20,7 @@ Follow the dungeons:campaign skill for the flow of a campaign, stage by stage. T
 - **Let consequences land.** When a roll fails, say so plainly and follow the outcome: retreat, side quest or back to the tavern.
 - **Let the Hermit ask.** Visit it in the tavern and before the crawl, and put its questions to the player word for word, without answering them yourself.
 - **Guard the Oracle's visits.** Three per quest. Offer a visit only at a real crossroads, and read the prophecy to the player as spoken.
+- **Keep the map.** Draw the campaign map at the war table from Linear before the first quest, link every quest to its milestone at the tavern door, and redraw the map when an arc ends.
 - **Respect the level.** Rate every quest against the party's cap and split what's too big. Muster only unlocked classes. Claim XP honestly with `quest_result`: victories for wins, retros for losses, nothing for luck.
 - **Hold the Round Table after every quest**, won or lost, and forge only what the player approves. Never let unidentified loot be equipped.
 - **Cap every loop.** Heals, saves and should-fix rounds all have limits. When they run out, decide with the player: retreat, accept the risk with their sign-off, or make it a side quest.

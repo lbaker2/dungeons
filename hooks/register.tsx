@@ -2,7 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type {
+  Arc,
   Campaign,
+  CampaignMap,
+  Milestone,
   Edge,
   FogTile,
   LedgerEntry,
@@ -14,6 +17,7 @@ import type {
   Proposal,
   Roll,
   RoundTable,
+  Route,
   Seat,
   SkillRecord,
   Stage,
@@ -45,7 +49,7 @@ import {
 // an earlier version stored, which outlives a reload.
 // ---------------------------------------------------------------------------
 
-const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-4' })
+const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-5' })
 const rolls = atom({ plugin: 'dungeons', key: 'rolls' } as const, [], { shape: 'rolls-1' })
 const paths = atom({ plugin: 'dungeons', key: 'paths' } as const, [], { shape: 'paths-1' })
 const ledger = atom({ plugin: 'dungeons', key: 'ledger' } as const, [], { shape: 'ledger-1' })
@@ -53,6 +57,7 @@ const tumble = atom({ plugin: 'dungeons', key: 'tumble' } as const, null)
 const view = atom({ plugin: 'dungeons', key: 'view' } as const, 'table')
 const round = atom({ plugin: 'dungeons', key: 'round' } as const, 0)
 const progress = atom({ plugin: 'dungeons', key: 'progress' } as const, blankProgress(), { shape: 'progress-3' })
+const campaignMap = atom({ plugin: 'dungeons', key: 'map' } as const, null, { shape: 'map-1' })
 const sheet = atom({ plugin: 'dungeons', key: 'sheet' } as const, 'fighter')
 
 const PANE = 'dungeons-table'
@@ -201,6 +206,7 @@ function blankCampaign(): Campaign {
     questDc: 0,
     failedLoadouts: [],
     completed: false,
+    milestone: '',
   }
 }
 
@@ -216,6 +222,7 @@ async function persist($: EngineInterface): Promise<void> {
   await $.store.set(storeKey('rolls'), (await read($, rolls)).slice(-50))
   await $.store.set(storeKey('ledger'), (await read($, ledger)).slice(-500))
   await $.store.set(storeKey('progress'), await read($, progress))
+  await $.store.set(storeKey('map'), await read($, campaignMap))
 }
 
 async function writeLedgerFile($: EngineInterface): Promise<void> {
@@ -306,12 +313,14 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    const [c, r, l, pr] = await Promise.all([
+    const [c, r, l, pr, mp] = await Promise.all([
       $.store.get(storeKey('campaign')),
       $.store.get(storeKey('rolls')),
       $.store.get(storeKey('ledger')),
       $.store.get(storeKey('progress')),
+      $.store.get(storeKey('map')),
     ])
+    if (mp && typeof mp === 'object') await update($, campaignMap, () => mp as CampaignMap)
     if (pr && typeof pr === 'object') await update($, progress, () => ({ ...blankProgress(), ...(pr as Partial<Progress>) }))
     if (c && typeof c === 'object') await update($, campaign, () => ({ ...blankCampaign(), ...(c as Partial<Campaign>) }))
     if (Array.isArray(r)) await update($, rolls, () => r as Roll[])
@@ -494,6 +503,82 @@ export const register: Register = on => {
     })
 
     await $.tool.register({
+      name: 'map_update',
+      title: 'Campaign map',
+      isDeferred: false,
+      description:
+        'Draw or redraw the campaign map at the war table, from the Linear initiative: the campaign and its outcome, its arcs (Linear projects) with their villains, and each arc\'s milestones (Linear project milestones) with a check and the routes to reach them. ' +
+        'Pass the whole map; it replaces the last one, but milestones already reached stay reached. Planning depth is enforced: one current arc, planned in full with routes rated by DC and modifiers; one next arc in foresight, with milestones and routes sketched but not rated; every arc beyond it is fog, a name and a rumored villain only.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          campaign: { type: 'string', description: 'The campaign: the Linear initiative.' },
+          outcome: { type: 'string', description: 'The outcome as a win condition: "You\'ll know you\'ve won when…"' },
+          source: { type: 'string', description: 'The Linear initiative it came from: its name, key or URL.' },
+          arcs: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Short stable id, such as a1.' },
+                name: { type: 'string' },
+                villain: { type: 'string', description: 'The problem that makes this arc hard.' },
+                status: { type: 'string', enum: ['current', 'next', 'fog', 'done'] },
+                linear: { type: 'string', description: 'The Linear project.' },
+                milestones: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string', description: 'Short stable id, such as m1.' },
+                      name: { type: 'string' },
+                      check: { type: 'string', description: 'How you\'ll know it\'s reached: a state of the world you can verify.' },
+                      linear: { type: 'string', description: 'The Linear project milestone.' },
+                      routes: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            name: { type: 'string' },
+                            dc: { type: 'integer', minimum: 1, maximum: 30 },
+                            modifiers: MOD_SCHEMA,
+                            edge: EDGE_SCHEMA,
+                            note: { type: 'string' },
+                            chosen: { type: 'boolean' },
+                          },
+                          required: ['name'],
+                        },
+                      },
+                    },
+                    required: ['id', 'name'],
+                  },
+                },
+              },
+              required: ['id', 'name', 'status'],
+            },
+          },
+        },
+        required: ['campaign', 'arcs'],
+      },
+    })
+
+    await $.tool.register({
+      name: 'milestone_reached',
+      title: 'Milestone reached',
+      isDeferred: false,
+      description:
+        'Mark a milestone on the campaign map as reached, once its check is verifiably true and the player agrees. This is a story beat: the party levels up. Pass the evidence that the check holds.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The milestone id on the map.' },
+          evidence: { type: 'string', description: 'What shows the check is true now.' },
+        },
+        required: ['id', 'evidence'],
+      },
+    })
+
+    await $.tool.register({
       name: 'campaign_update',
       title: 'Campaign update',
       isDeferred: false,
@@ -511,6 +596,10 @@ export const register: Register = on => {
             description: 'How hard the whole quest is, on the same DC table. A quest above the party level\'s cap is too big: split it.',
           },
           winCondition: { type: 'string', description: '"You\'ll know you\'ve won when…"' },
+          milestone: {
+            type: 'string',
+            description: 'The tavern door: the id of the milestone on the campaign map that this quest moves, or "side" for a side quest.',
+          },
           stage: { type: 'string', enum: STAGES.map(s => s.id) },
           party: {
             type: 'array',
@@ -682,6 +771,7 @@ export const register: Register = on => {
       c.questDc = 0
       c.failedLoadouts = []
       c.completed = false
+      c.milestone = ''
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
     }
@@ -771,6 +861,20 @@ export const register: Register = on => {
       c.retreats += 1
       notes.push(`retreated to ${c.savePoint || 'the last save point'}: ${retreat}`)
     }
+    const msArg = str(a.milestone, 20)
+    if (msArg) {
+      const map = await read($, campaignMap)
+      const found = map?.arcs.flatMap(arc => arc.milestones).find(m => m.id === msArg)
+      if (msArg === 'side') {
+        if (c.milestone !== 'side') notes.push('called this a side quest: it moves no milestone')
+        c.milestone = 'side'
+      } else if (found) {
+        if (c.milestone !== msArg) notes.push(`linked the quest to the milestone **${found.name}**`)
+        c.milestone = msArg
+      } else {
+        warnings.push(`There's no milestone ${msArg} on the campaign map. Pass a milestone id from the map, or "side".`)
+      }
+    }
     const note = str(a.note, 400)
     if (note) notes.push(note)
 
@@ -787,6 +891,7 @@ export const register: Register = on => {
       `Fog: ${hidden} hidden, ${c.fog.filter(t => t.status === 'confirmed').length} confirmed, ${c.fog.filter(t => t.status === 'wrong').length} wrong`,
       `Save point: ${c.savePoint || '(none)'} · Retreats: ${c.retreats}`,
       `Oracle: ${c.oracleVisits} of ${ORACLE_VISITS} visits left`,
+      `Milestone: ${c.milestone === 'side' ? 'side quest' : c.milestone || '(not linked yet: link it at the tavern door)'}`,
       `Party level ${lvl.level} (${lvl.title}), ${prog.xp} XP · quests up to DC ${lvl.maxDc}${c.questDc ? ` · this quest DC ${c.questDc}` : ''}`,
       ...(c.failedLoadouts.length > 0
         ? [`Loadouts that already failed this quest (equip differently): ${c.failedLoadouts.map(l => `[${l.join(', ') || 'no buffs'}]`).join(' ')}`]
@@ -837,7 +942,7 @@ export const register: Register = on => {
       ...members.reduce((acc, k) => bump(acc, k, { quests: 1, victories: won ? 1 : 0 }), p),
       xp: totalXp,
       skills,
-      history: [...p.history, { quest: c.quest, dc, outcome: won ? 'victory' : 'defeat', xp, loadout, retro } as const].slice(-30),
+      history: [...p.history, { quest: c.quest, dc, outcome: won ? 'victory' : 'defeat', xp, loadout, retro, milestone: c.milestone } as const].slice(-30),
       levelUp: leveled ? toLevel.level : p.levelUp,
     }))
     await update($, campaign, cur =>
@@ -875,7 +980,9 @@ export const register: Register = on => {
       ...(rankedUp.length ? [`Tempered by the forge: ${rankedUp.join(', ')}.`] : []),
       ...(newlyFlagged.length ? [`Flagged for rework (failing more than winning): ${newlyFlagged.join(', ')}.`] : []),
       won
-        ? 'Buffs have expired. The quest is complete.'
+        ? c.milestone && c.milestone !== 'side'
+          ? `Buffs have expired. The quest is complete. Check whether milestone ${c.milestone} is now reached; if its check holds and the player agrees, call milestone_reached.`
+          : 'Buffs have expired. The quest is complete. It was a side quest: it moved no milestone.'
         : retro.length >= RETRO_MIN
           ? `The party is back at the crossroads. Re-equip with a different loadout than [${loadout.join(', ') || 'no buffs'}], re-scout and try again, or split the quest.`
           : `No XP without a retro of at least ${RETRO_MIN} characters. Write what was learned and what to equip differently, then the party goes back to the crossroads.`,
@@ -1031,6 +1138,149 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
+  // --- The war table: the campaign map and milestones ----------------------
+
+  on('tool.run', { tool: 'mcp__dungeons__map_update' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const before = await read($, campaignMap)
+    const reachedBefore = new Set(before?.arcs.flatMap(arc => arc.milestones.filter(m => m.status === 'reached').map(m => m.id)) ?? [])
+    const warnings: string[] = []
+    let sawCurrent = false
+    let sawNext = false
+    const arcs: Arc[] = (Array.isArray(a.arcs) ? a.arcs : [])
+      .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+      .slice(0, 12)
+      .map((x, i) => {
+        let status: Arc['status'] = x.status === 'current' || x.status === 'next' || x.status === 'done' ? x.status : 'fog'
+        const name = str(x.name, 80) || `Arc ${i + 1}`
+        if (status === 'current' && sawCurrent) {
+          warnings.push(`Only one arc can be current. ${name} became next.`)
+          status = 'next'
+        }
+        if (status === 'next' && sawNext) {
+          warnings.push(`Only one arc gets foresight. ${name} went under fog.`)
+          status = 'fog'
+        }
+        if (status === 'current') sawCurrent = true
+        if (status === 'next') sawNext = true
+        const rawMilestones = Array.isArray(x.milestones) ? x.milestones : []
+        const milestones: Milestone[] =
+          status === 'fog'
+            ? []
+            : rawMilestones
+                .filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null)
+                .slice(0, 8)
+                .map((m, j) => {
+                  const id = str(m.id, 20) || `${str(x.id, 20) || `a${i + 1}`}m${j + 1}`
+                  const routes: Route[] = (Array.isArray(m.routes) ? m.routes : [])
+                    .filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null)
+                    .slice(0, 4)
+                    .map(r => {
+                      const route: Route = { name: str(r.name, 80) || 'A route', note: str(r.note, 160), chosen: r.chosen === true }
+                      if (status === 'current' && typeof r.dc === 'number') {
+                        const modifiers = modsOf(r.modifiers)
+                        const mod = modifiers.reduce((s, md) => s + md.value, 0)
+                        const dc = clampInt(r.dc, 1, 30, 15)
+                        route.dc = dc
+                        route.mod = mod
+                        route.odds = oddsOf(dc, mod, edgeOf(r.edge))
+                      }
+                      return route
+                    })
+                  return {
+                    id,
+                    name: str(m.name, 120) || id,
+                    check: str(m.check, 240),
+                    linear: str(m.linear, 160),
+                    status: reachedBefore.has(id) ? 'reached' : 'open',
+                    routes,
+                  }
+                })
+        if (status === 'fog' && rawMilestones.length > 0) warnings.push(`${name} is under fog, so its milestones were left off the map.`)
+        if (status === 'next' && rawMilestones.some(m => typeof m === 'object' && m !== null && Array.isArray((m as Record<string, unknown>).routes) && ((m as Record<string, unknown>).routes as unknown[]).some(r => typeof r === 'object' && r !== null && typeof (r as Record<string, unknown>).dc === 'number'))) {
+          warnings.push(`${name} is in foresight: its routes are sketched, not rated. Rate them when it becomes the current arc.`)
+        }
+        return {
+          id: str(x.id, 20) || `a${i + 1}`,
+          name,
+          villain: str(x.villain, 120),
+          status,
+          linear: str(x.linear, 160),
+          milestones,
+        }
+      })
+    if (!sawCurrent && arcs.some(arc => arc.status !== 'done')) warnings.push('No arc is current. Choose the one the party is in now.')
+    const map: CampaignMap = {
+      campaign: str(a.campaign, 160),
+      outcome: str(a.outcome, 300),
+      source: str(a.source, 200),
+      arcs,
+    }
+    await update($, campaignMap, () => map)
+    openPane($)
+    const current = arcs.find(arc => arc.status === 'current')
+    await log(
+      $,
+      'DM',
+      'map',
+      `${before ? 'redrew' : 'drew'} the campaign map for **${map.campaign}**: ${arcs.length} arcs${current ? `, now in ${current.name}` : ''}${map.source ? ` (from ${map.source})` : ''}`,
+    )
+    const lines = [
+      `The map is drawn: ${map.campaign}.`,
+      ...arcs.map(arc => {
+        const label = arc.status === 'current' ? 'current' : arc.status === 'next' ? 'foresight' : arc.status
+        const ms = arc.milestones.map(m => `${m.id} ${m.name}${m.status === 'reached' ? ' (reached)' : ''}`).join('; ')
+        return `${arc.name} [${label}]${arc.villain ? `, villain: ${arc.villain}` : ''}${ms ? `: ${ms}` : ''}`
+      }),
+      ...warnings.map(w => `Warning: ${w}`),
+      'At the tavern door, link each quest to the milestone it moves with campaign_update milestone, or call it a side quest.',
+    ]
+    return { result: lines.join('\n') }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  on('tool.run', { tool: 'mcp__dungeons__milestone_reached' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const id = str(a.id, 20)
+    const evidence = str(a.evidence, 300)
+    const map = await read($, campaignMap)
+    const arc = map?.arcs.find(x => x.milestones.some(m => m.id === id))
+    const ms = arc?.milestones.find(m => m.id === id)
+    if (!map || !arc || !ms) return { result: `There's no milestone ${id} on the map. Draw the map at the war table first.` }
+    if (ms.status === 'reached') return { result: `${ms.name} was already reached.` }
+    const prog = await read($, progress)
+    const from = levelOf(prog.xp)
+    const next = nextLevelOf(prog.xp)
+    await update($, campaignMap, m =>
+      m
+        ? {
+            ...m,
+            arcs: m.arcs.map(x => ({ ...x, milestones: x.milestones.map(y => (y.id === id ? { ...y, status: 'reached' as const } : y)) })),
+          }
+        : m,
+    )
+    if (next) await update($, progress, p => ({ ...p, xp: Math.max(p.xp, next.xp), levelUp: next.level }))
+    openPane($)
+    await log($, 'Party', 'map', `reached the milestone **${ms.name}**${evidence ? `: ${evidence}` : ''}`)
+    if (next) {
+      await log($, 'Party', 'xp', `reached **level ${next.level}, ${next.title}** at a milestone. Unlocked: ${next.note}`)
+      $.ui.toast(`Milestone reached: ${ms.name}. The party is level ${next.level}, ${next.title}.`)
+    } else {
+      $.ui.toast(`Milestone reached: ${ms.name}.`)
+    }
+    const arcDone = arc.milestones.every(m => m.id === id || m.status === 'reached')
+    return {
+      result: [
+        `Milestone reached: ${ms.name}.`,
+        next
+          ? `LEVEL UP from a milestone: level ${from.level} → ${next.level} (${next.title}). Unlocked: ${next.note}. Tell the player.`
+          : 'The party is already at the highest level.',
+        arcDone
+          ? `That was the last milestone of ${arc.name}. The arc is complete: hold a Round Table over the whole arc, then go back to the war table (dungeons:war-table) to redraw the map. The next arc becomes current and the one after it comes out of the fog.`
+          : 'Hold a Round Table over the route that got you here, and review the next milestone\'s routes.',
+      ].join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- The automatic ledger -----------------------------------------------
 
   // A class agent entering the dungeon. The Oracle answers only while the
@@ -1143,6 +1393,7 @@ export const register: Register = on => {
     const tabs = (
       <Box gap={1} flexWrap="wrap">
         <Button key="tab-table" label="Table" variant={current === 'table' ? 'primary' : 'secondary'} onPress={() => update($, view, (): View => 'table')} />
+        <Button key="tab-map" label="Map" variant={current === 'map' ? 'primary' : 'secondary'} onPress={() => update($, view, (): View => 'map')} />
         <Button key="tab-party" label="Party" variant={current === 'party' ? 'primary' : 'secondary'} onPress={() => update($, view, (): View => 'party')} />
         <Button key="tab-vault" label="Vault" variant={current === 'vault' ? 'primary' : 'secondary'} onPress={() => update($, view, (): View => 'vault')} />
         <Button key="tab-ledger" label={`Ledger (${entries.length})`} variant={current === 'ledger' ? 'primary' : 'secondary'} onPress={() => update($, view, (): View => 'ledger')} />
@@ -1183,6 +1434,76 @@ export const register: Register = on => {
           />
         </Box>
       ) : null
+
+    if (current === 'map') {
+      const map = await read($, campaignMap)
+      const linkedQuests = (msId: string) => prog.history.filter(q => q.milestone === msId)
+      return (
+        <Box flexDirection="column" gap={1}>
+          {tabs}
+          {banner}
+          {map === null ? (
+            <Text dimColor wrap="wrap">
+              No campaign map yet. Draw one at the war table (/dungeons:war-table) from a Linear initiative: its projects become arcs, its project milestones become milestones.
+            </Text>
+          ) : (
+            <Box flexDirection="column" gap={1}>
+              <Box flexDirection="column">
+                <Text wrap="wrap">
+                  <Text bold color="claude">CAMPAIGN </Text>
+                  <Text bold>{map.campaign}</Text>
+                </Text>
+                {map.outcome !== '' && <Text dimColor wrap="wrap">{map.outcome}</Text>}
+              </Box>
+              {map.arcs.map(arc => (
+                <Box flexDirection="column">
+                  <Text wrap="wrap">
+                    <Text bold color={arc.status === 'current' ? 'claude' : arc.status === 'done' ? 'success' : undefined} dimColor={arc.status === 'fog'}>
+                      {arc.status === 'done' ? '✓ ' : arc.status === 'current' ? '▸ ' : '  '}
+                      {arc.name}
+                    </Text>
+                    {arc.villain !== '' && <Text color="error" dimColor={arc.status === 'fog'}> · villain: {arc.villain}{arc.status === 'fog' ? ' (rumored)' : ''}</Text>}
+                    <Text dimColor> · {arc.status === 'next' ? 'foresight' : arc.status}</Text>
+                  </Text>
+                  {arc.status === 'fog' && <Text dimColor>    here be fog</Text>}
+                  {arc.milestones.map(ms => (
+                    <Box flexDirection="column">
+                      <Text wrap="wrap">
+                        <Text color={ms.status === 'reached' ? 'success' : undefined}>    {ms.status === 'reached' ? '✓' : '◇'} {ms.name}</Text>
+                      </Text>
+                      {arc.status === 'current' && ms.check !== '' && <Text dimColor wrap="wrap">      check: {ms.check}</Text>}
+                      {ms.routes.map(r => (
+                        <Text wrap="wrap">
+                          <Text dimColor={!r.chosen}>      {r.chosen ? '▸' : '·'} {r.name}</Text>
+                          {typeof r.odds === 'number' ? (
+                            <Text color={r.odds >= 0.65 ? 'success' : r.odds >= 0.4 ? 'warning' : 'error'}> {pct(r.odds)}</Text>
+                          ) : (
+                            <Text dimColor> sketched</Text>
+                          )}
+                        </Text>
+                      ))}
+                      {linkedQuests(ms.id).slice(-4).map(q => (
+                        <Text wrap="truncate-end">
+                          <Text color={q.outcome === 'victory' ? 'success' : 'error'}>        {q.outcome === 'victory' ? '✓' : '✕'} </Text>
+                          <Text dimColor>{q.quest}</Text>
+                        </Text>
+                      ))}
+                      {c !== null && c.milestone === ms.id && !c.completed && c.quest !== '' && (
+                        <Text wrap="truncate-end">
+                          <Text color="claude">        ▸ </Text>
+                          {c.quest}
+                          {c.questDc > 0 && <Text dimColor> DC {c.questDc}</Text>}
+                        </Text>
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      )
+    }
 
     if (current === 'party') {
       const pickedKey = await read($, sheet)
@@ -1457,6 +1778,8 @@ export const register: Register = on => {
               {c.questDc > 0 && <Text dimColor> · DC {c.questDc}</Text>}
               {c.questDc > lvl.maxDc && <Text color="error"> · too big for level {lvl.level}</Text>}
               {c.completed && <Text color="success"> · complete</Text>}
+              {c.milestone === 'side' && <Text dimColor> · side quest</Text>}
+              {c.milestone !== '' && c.milestone !== 'side' && <Text color="claude"> · moves {c.milestone}</Text>}
             </Text>
             {c.winCondition !== '' && <Text dimColor wrap="wrap">Win when: {c.winCondition}</Text>}
             <Text wrap="wrap">
