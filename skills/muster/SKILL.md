@@ -27,8 +27,9 @@ description: Choose the party for a Dungeons & Deployments quest and grant each 
 
    The Paladin always carries dungeons:lens-warding and dungeons:lens-law. From level 3 it can take extra lenses, like dungeons:lens-clarity on front-end terrain.
 
-4. Show the player the party and buffs and let them swap. A buff that doesn't match the terrain gives nothing and still takes a slot.
-5. Record the final party with `campaign_update` `party: [{ class, buffs }]`. Buffs over the limit are dropped and reported.
+4. **Check the fit.** If the skills the quest needs don't fit in the party's slots at this level, stop and read the signal before forcing it: different terrains mean the quest is too big (split it in the tavern), and one terrain in fragments means the skills are too narrow (forge them into one at the next Round Table). The recipe at `${CLAUDE_PLUGIN_ROOT}/recipes/too-many-buffs.md` has the steps and an example.
+5. Show the player the party and buffs and let them swap. A buff that doesn't match the terrain gives nothing and still takes a slot.
+6. Record the final party with `campaign_update` `party: [{ class, buffs }]`. Buffs over the limit are dropped and reported.
 
 If no skill exists for a buff the party clearly needs, say so: the player can forge one (dungeons:forge-buff).
 

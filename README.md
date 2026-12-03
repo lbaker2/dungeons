@@ -67,6 +67,12 @@ The party starts at level 1 and earns its way to harder dungeons.
 - **Attunement**: a skill equipped on three won quests (and winning twice as often as it loses) becomes attuned and is preferred for hard rooms. One that keeps losing is flagged for a rework.
 - **Failing forward**: after a defeat the party goes back to the crossroads and must equip a different loadout than any that already failed.
 
+## Recipes
+
+Short playbooks for situations that come up mid-campaign, in `recipes/`:
+
+- **[Too many buffs](recipes/too-many-buffs.md)**: the quest needs more skills than the party can slot. Read it as a sizing signal: different terrains mean split the quest, one terrain in fragments means forge the skills into one.
+
 ## The Round Table, the Forge and found loot
 
 - **The Round Table** sits after every quest, won or lost. Each member who took part says one thing (the Fighter on what misled the build, the Cleric on what broke, the Paladin on what the lenses caught late, the Boss on the finding that hurt, the Hermit with one question), the Bard turns it into proposed skill changes, and you decide. After a failed attempt the table is the retro. The last table shows in the Vault and every line lands in the ledger.

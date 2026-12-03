@@ -42,6 +42,10 @@ Every buff equipped on an attempt is credited with its outcome:
 - **Flagged ⚠**: lost 2 or more, and more than it won. Rework it with the player (dungeons:forge-buff) before equipping it again.
 - **Proving ◆**: everything else.
 
+## Out of slots
+
+If the skills a quest needs won't fit the party's slots, that's a sizing signal, not a reason to cram. Different terrains: split the quest. One terrain in fragments: forge the skills into one. The recipe is `${CLAUDE_PLUGIN_ROOT}/recipes/too-many-buffs.md`.
+
 ## Ranks and found loot
 
 - **Ranks**: a skill reforged at the forge (dungeons:reforge) tempers to its next rank, +1, +2, +3, on its next won quest. +3 and attuned is **Legendary**.
