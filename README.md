@@ -8,7 +8,6 @@ Run agentic software work as a D&D campaign. You're the player. The plugin gives
 |---|---|---|
 | **Claude Code** with mods | The dungeon table pane, dice, ledger and levels (the plugin's hooks module) | Yes. Without mods, the agents and skills still work, but there's no table. |
 | **git** | Save points: the Fighter commits after every room | Yes. Play inside a git repository. |
-| **A GitHub credential** | Installing, while this repository is private | Yes, for now: an SSH key, or `gh auth login` then `gh auth setup-git` |
 | **Linear** (MCP server or connector) | The war table, which reads your initiative, projects and milestones | Optional. Without it every quest is a side quest. |
 | **Jev** (a TypeSafe API key, in your keyring or Claude Code) | The crystal ball's first-choice seer | Optional. Without it the ball falls back to Sonnet. |
 | **GitHub CLI** (`gh`, signed in) | The Bard opening the pull request at the return to town | Optional. Without it the Bard writes the PR description and you open the PR. |
