@@ -14,7 +14,14 @@ description: The choose-your-own-adventure stage of a Dungeons & Deployments cam
 4. Dispatch **dungeons:wizard** to lay out two to four paths with `scry_paths`. Rooms a scout cleared get advantage. Hidden tiles a path depends on give it disadvantage.
 5. If the two best paths are within about 10% of each other, offer the player a visit to the Oracle (dungeons:oracle, level 4 and up) before choosing.
 6. Present the paths and ask the player to choose **or describe their own**. If they invent one, rate it with `scry_paths` too, and treat a good idea generously: a clever plan can skip rooms.
-7. Have the Wizard write the spec for the chosen path: rooms in order, each with a done condition and a DC.
+7. Have the Wizard write the spec for the chosen path: rooms in order, each with a done condition and a DC, and record them with `plan_rooms`. Keep each room to one model, one policy set or one route; a room that bundles a schema, its permissions and its API is three rooms.
 8. **The Hermit's trial** (level 2 and up). Visit **dungeons:hermit** with the chosen path and the spec, and put its questions to the player. They answer in their own words. Anything they can't explain cleanly becomes a hidden fog tile, and the rooms that rest on it roll with disadvantage until it's scouted.
 
-**Leave when** a path is chosen and the spec is written. Then crawl (dungeons:crawl).
+9. **The ready check.** Dispatch **dungeons:fighter** with the spec and its buffs, but **not** the Wizard's odds, and have it take the ready check (`ready_check`): its own confidence and the skills it needs, room by room. The plugin compares the two and calls each room:
+   - **Ready**: the Fighter carries what it needs and its confidence is close to the Wizard's odds.
+   - **Needs a buff**: grant the missing skill at the muster if a slot is free (`campaign_update` party), or forge one (dungeons:forge-buff), then check that room again.
+   - **Re-plan**: the Fighter is far less sure than the Wizard, or the room needs more skills than it can carry. Send it back to the Wizard to split or re-rate (`plan_rooms`), then check again.
+
+   A wide gap between the Wizard's odds and the Fighter's confidence is the most useful thing on the table: show it to the player. Only the player can wave the party through an unfinished check (`ready_check` with `override` and their reason), and the ledger records it.
+
+**Leave when** a path is chosen, the spec is written, and the ready check has passed. Then crawl (dungeons:crawl).

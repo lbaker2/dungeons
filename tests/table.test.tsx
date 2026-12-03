@@ -389,3 +389,51 @@ test('the war table keeps planning depth, links quests to milestones, and a mile
     await ui.unmount()
   }
 })
+
+test('the Fighter takes the ready check before the crawl, and holds at the door until it passes', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({
+    tool: 'mcp__dungeons__campaign_update',
+    quest: 'Team billing schema with row-level security',
+    questDc: 12,
+    stage: 'scout',
+    party: [{ class: 'Fighter', buffs: ['rails-migrations'] }, { class: 'Wizard' }],
+  } as never)
+
+  await $.tool.call({
+    tool: 'mcp__dungeons__plan_rooms',
+    rooms: [
+      { id: 'r1', name: 'Plans and subscriptions tables', dc: 8, modifiers: [{ label: 'Pattern exists', value: 2 }] },
+      { id: 'r2', name: 'Row-level security policies', dc: 10, modifiers: [{ label: 'Spec is exact', value: 2 }] },
+      { id: 'r3', name: 'Seed data', dc: 6 },
+    ],
+  } as never)
+
+  const check = await $.tool.call({
+    tool: 'mcp__dungeons__ready_check',
+    rooms: [
+      { id: 'r1', confidence: 85, needs: ['rails-migrations'] },
+      { id: 'r2', confidence: 40, needs: ['rls-policies'], note: 'Never written policies for this database.' },
+      { id: 'r3', confidence: 90, needs: ['seed-patterns'] },
+    ],
+  } as never)
+  const text = String(check.result)
+  expect(text).toMatch(/Ready check not passed/)
+  expect(text).toMatch(/r1 Plans and subscriptions tables: Wizard \d+%, Fighter 85% .* → ready/)
+  expect(text).toMatch(/r2 Row-level security policies: .* → re-plan/)
+  expect(text).toMatch(/r3 Seed data: .* → needs a buff: seed-patterns/)
+
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  const held = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
+  expect(held.deny).toMatch(/held at the door/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /not ready/ })).toBeTruthy()
+  await ui.unmount()
+
+  const waved = await $.tool.call({ tool: 'mcp__dungeons__ready_check', override: 'Spike on RLS first; we accept the risk on r2.' } as never)
+  expect(String(waved.result)).toMatch(/waved the party through/)
+  const goes = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
+  expect(goes.deny).toBeUndefined()
+})

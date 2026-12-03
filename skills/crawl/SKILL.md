@@ -15,4 +15,6 @@ description: The build stage of a Dungeons & Deployments campaign. The Fighter c
    - **Critical success**: ask the player whether to skip the room the shortcut makes unnecessary.
 6. Between rooms, show the player progress in a line: rooms cleared of total, last roll, anything surprising.
 
+The plugin holds the Fighter at the door until the ready check has passed (dungeons:scout). If it holds, go back and finish the check rather than working around it.
+
 **Leave when** every room in the spec is cleared and the suite is green. Then the saving throws (dungeons:saves).

@@ -13,8 +13,10 @@ import type {
   Modifier,
   Outcome,
   Path,
+  PlannedRoom,
   Progress,
   Proposal,
+  ReadyRoom,
   Roll,
   RoundTable,
   Route,
@@ -49,7 +51,7 @@ import {
 // an earlier version stored, which outlives a reload.
 // ---------------------------------------------------------------------------
 
-const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-5' })
+const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-6' })
 const rolls = atom({ plugin: 'dungeons', key: 'rolls' } as const, [], { shape: 'rolls-1' })
 const paths = atom({ plugin: 'dungeons', key: 'paths' } as const, [], { shape: 'paths-1' })
 const ledger = atom({ plugin: 'dungeons', key: 'ledger' } as const, [], { shape: 'ledger-1' })
@@ -207,6 +209,8 @@ function blankCampaign(): Campaign {
     failedLoadouts: [],
     completed: false,
     milestone: '',
+    rooms: [],
+    readiness: null,
   }
 }
 
@@ -503,6 +507,66 @@ export const register: Register = on => {
     })
 
     await $.tool.register({
+      name: 'plan_rooms',
+      title: 'Plan rooms',
+      isDeferred: false,
+      description:
+        'The Wizard records the rooms of the chosen path, in order, each rated with a DC and modifiers, before the ready check. ' +
+        'Recording rooms again replaces the plan and clears the last ready check, so re-plan a room that failed the check this way.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          rooms: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Short stable id, such as r1.' },
+                name: { type: 'string', description: 'What the room builds, in a few words.' },
+                dc: { type: 'integer', minimum: 1, maximum: 30 },
+                modifiers: MOD_SCHEMA,
+                edge: EDGE_SCHEMA,
+              },
+              required: ['id', 'name', 'dc'],
+            },
+          },
+        },
+        required: ['rooms'],
+      },
+    })
+
+    await $.tool.register({
+      name: 'ready_check',
+      title: 'Ready check',
+      isDeferred: false,
+      description:
+        'The Fighter\'s turn before the crawl. For each planned room, give your own confidence (0 to 100) that you can build it, and the skills you would need for it. ' +
+        'Judge from the spec, not from the Wizard\'s odds. The plugin compares your confidence with the Wizard\'s odds and with the buffs you carry, and calls each room ready, needs a buff, or needs a re-plan. ' +
+        'The crawl can\'t start until every room is ready. Only the player can wave it through: pass override with their reason.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          rooms: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'The room id from the plan.' },
+                confidence: { type: 'integer', minimum: 0, maximum: 100 },
+                needs: { type: 'array', items: { type: 'string' }, description: 'Skill names this room needs.' },
+                note: { type: 'string', description: 'Why, in a line: what worries you or what you\'d need.' },
+              },
+              required: ['id', 'confidence'],
+            },
+          },
+          override: { type: 'string', description: 'Only with the player\'s yes: their reason for starting the crawl anyway.' },
+        },
+      },
+    })
+
+    await $.tool.register({
       name: 'map_update',
       title: 'Campaign map',
       isDeferred: false,
@@ -772,6 +836,8 @@ export const register: Register = on => {
       c.failedLoadouts = []
       c.completed = false
       c.milestone = ''
+      c.rooms = []
+      c.readiness = null
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
     }
@@ -797,6 +863,9 @@ export const register: Register = on => {
     if (stage && stage.id !== c.stage) {
       c.stage = stage.id
       notes.push(`moved the party to **${stage.name}**`)
+      if (stage.id === 'crawl' && !(c.readiness?.ready ?? false)) {
+        warnings.push('The party is in the crawl without a passed ready check. The Fighter can\'t be dispatched until the Wizard records the rooms (plan_rooms) and the Fighter passes the ready check, or the player waves it through.')
+      }
       if (stage.id !== 'scout') await update($, paths, () => [])
     }
     if (Array.isArray(a.party)) {
@@ -1138,6 +1207,104 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
+  // --- The ready check: the Wizard plans, the Fighter answers -------------
+
+  on('tool.run', { tool: 'mcp__dungeons__plan_rooms' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    const rooms: PlannedRoom[] = (Array.isArray(a.rooms) ? a.rooms : [])
+      .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+      .slice(0, 12)
+      .map((x, i) => {
+        const modifiers = modsOf(x.modifiers)
+        const mod = modifiers.reduce((s, m) => s + m.value, 0)
+        const dc = clampInt(x.dc, 1, 30, 10)
+        return { id: str(x.id, 20) || `r${i + 1}`, name: str(x.name, 120) || `Room ${i + 1}`, dc, mod, odds: oddsOf(dc, mod, edgeOf(x.edge)) }
+      })
+    await update($, campaign, cur => (cur ? { ...cur, rooms, readiness: null } : cur))
+    openPane($)
+    await log($, 'Wizard', 'campaign', `planned ${rooms.length} rooms: ${rooms.map(r => `${r.id} ${r.name} (${pct(r.odds)})`).join(', ')}`)
+    return {
+      result: [
+        `${rooms.length} rooms planned. The last ready check is cleared.`,
+        'Next: the ready check. Dispatch dungeons:fighter with the spec and its buffs, but not these odds, and have it call ready_check.',
+      ].join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  on('tool.run', { tool: 'mcp__dungeons__ready_check' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table.' }
+    const override = str(a.override, 300)
+    if (override && !Array.isArray(a.rooms)) {
+      const prior = c.readiness ?? { rooms: [], ready: false, override: '' }
+      await update($, campaign, cur => (cur ? { ...cur, readiness: { ...prior, ready: true, override } } : cur))
+      await log($, 'Player', 'campaign', `waved the party through the ready check: ${override}`)
+      return { result: `The player waved the party through: ${override}. The crawl can start, and the ledger records the override.` }
+    }
+    if (c.rooms.length === 0) {
+      return { result: 'No rooms are planned. Have the Wizard record them with plan_rooms first.' }
+    }
+    const prog = await read($, progress)
+    const lvl = levelOf(prog.xp)
+    const fighter = c.party.find(m => m.cls.toLowerCase() === 'fighter')
+    const carried = new Set(fighter?.buffs ?? [])
+    const slots = slotsFor('fighter', lvl.level)
+    const answers = (Array.isArray(a.rooms) ? a.rooms : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+    const checked: ReadyRoom[] = c.rooms.map(room => {
+      const ans = answers.find(x => str(x.id, 20) === room.id)
+      if (!ans) {
+        return { id: room.id, name: room.name, wizardOdds: room.odds, confidence: 0, needs: [], missing: [], verdict: 'replan', note: 'The Fighter gave no answer for this room.' }
+      }
+      const confidence = clampInt(ans.confidence, 0, 100, 0) / 100
+      const needs = Array.isArray(ans.needs) ? ans.needs.map(n => str(n, 60)).filter(Boolean).slice(0, 8) : []
+      const missing = needs.filter(n => !carried.has(n))
+      const gap = room.odds - confidence
+      let verdict: ReadyRoom['verdict'] = 'ready'
+      let why = str(ans.note, 200)
+      if (needs.length > slots) {
+        verdict = 'replan'
+        why = `Needs ${needs.length} skills and the Fighter has ${slots} slots: split the room (recipe: too many buffs).${why ? ` ${why}` : ''}`
+      } else if (confidence < 0.5 || gap > 0.2) {
+        verdict = 'replan'
+        why = `${gap > 0.2 ? `The Wizard rated it ${pct(room.odds)}, the Fighter ${pct(confidence)}. ` : ''}${why}`.trim()
+      } else if (missing.length > 0) {
+        verdict = 'needs-buff'
+      }
+      return { id: room.id, name: room.name, wizardOdds: room.odds, confidence, needs, missing, verdict, note: why }
+    })
+    const ready = checked.every(r => r.verdict === 'ready')
+    await update($, campaign, cur => (cur ? { ...cur, readiness: { rooms: checked, ready, override: '' } } : cur))
+    openPane($)
+    const counts = {
+      ready: checked.filter(r => r.verdict === 'ready').length,
+      buff: checked.filter(r => r.verdict === 'needs-buff').length,
+      replan: checked.filter(r => r.verdict === 'replan').length,
+    }
+    await log(
+      $,
+      'Fighter',
+      'campaign',
+      `took the ready check: ${counts.ready} ready, ${counts.buff} need a buff, ${counts.replan} need a re-plan${ready ? '. The party is ready.' : ''}`,
+    )
+    for (const r of checked.filter(x => x.verdict !== 'ready')) {
+      await log($, 'Fighter', 'campaign', `${r.verdict === 'needs-buff' ? 'needs' : 'sent back'} **${r.name}**: ${r.verdict === 'needs-buff' ? r.missing.join(', ') : r.note}`)
+    }
+    const lines = [
+      ready ? 'Ready check passed: every room is ready. The crawl can start.' : 'Ready check not passed. The crawl waits.',
+      ...checked.map(r => {
+        const gap = Math.round((r.wizardOdds - r.confidence) * 100)
+        const head = `${r.id} ${r.name}: Wizard ${pct(r.wizardOdds)}, Fighter ${pct(r.confidence)} (gap ${gap > 0 ? '+' : ''}${gap})`
+        if (r.verdict === 'ready') return `${head} → ready`
+        if (r.verdict === 'needs-buff') return `${head} → needs a buff: ${r.missing.join(', ')}. Grant it at the muster (campaign_update party) if a slot is free, or forge one (dungeons:forge-buff), then check this room again.`
+        return `${head} → re-plan: ${r.note || 'the confidence is too low'}. Send it back to the Wizard to split or re-rate (plan_rooms), then check again.`
+      }),
+    ]
+    return { result: lines.join('\n') }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- The war table: the campaign map and milestones ----------------------
 
   on('tool.run', { tool: 'mcp__dungeons__map_update' }, async ($, e) => {
@@ -1294,6 +1461,16 @@ export const register: Register = on => {
       if (!ALWAYS.includes(cls) && !isUnlocked(cls, lvl.level)) {
         await log($, titleCase(cls), 'turn', `is still locked: ${lockMessage(cls, lvl.level, prog.xp)}`)
         return { deny: `${lockMessage(cls, lvl.level, prog.xp)} Use an unlocked class for this.` }
+      }
+      if (cls === 'fighter') {
+        const cur = await read($, campaign)
+        if (cur && cur.stage === 'crawl' && !(cur.readiness?.ready ?? false)) {
+          await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')
+          return {
+            deny:
+              'The Fighter is held at the door: the ready check hasn\'t passed. Have the Wizard record the rooms (plan_rooms), dispatch the Fighter in the scout stage to take the ready check (ready_check), and resolve every room. Only the player can wave the party through.',
+          }
+        }
       }
       await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
     }
@@ -1792,6 +1969,41 @@ export const register: Register = on => {
                 </Text>
               ))}
             </Text>
+          </Box>
+        )}
+
+        {/* The ready check */}
+        {c !== null && c.rooms.length > 0 && (
+          <Box flexDirection="column">
+            <Text>
+              <Text bold>Ready check </Text>
+              {c.readiness === null ? (
+                <Text color="warning">waiting for the Fighter</Text>
+              ) : c.readiness.override !== '' ? (
+                <Text color="warning">waved through by the player</Text>
+              ) : c.readiness.ready ? (
+                <Text color="success">ready</Text>
+              ) : (
+                <Text color="error">not ready</Text>
+              )}
+            </Text>
+            {c.rooms.map(room => {
+              const rr = c.readiness?.rooms.find(x => x.id === room.id)
+              const icon = !rr ? '·' : rr.verdict === 'ready' ? '✓' : rr.verdict === 'needs-buff' ? '◇' : '↺'
+              const color = !rr ? undefined : rr.verdict === 'ready' ? 'success' : rr.verdict === 'needs-buff' ? 'warning' : 'error'
+              return (
+                <Text wrap="truncate-end">
+                  <Text color={color}>  {icon} </Text>
+                  {room.name}
+                  <Text dimColor>
+                    {' '}W {pct(room.odds)}
+                    {rr ? ` · F ${pct(rr.confidence)}` : ''}
+                    {rr && rr.verdict === 'needs-buff' ? ` · needs ${rr.missing.join(', ')}` : ''}
+                    {rr && rr.verdict === 'replan' ? ' · re-plan' : ''}
+                  </Text>
+                </Text>
+              )
+            })}
           </Box>
         )}
 

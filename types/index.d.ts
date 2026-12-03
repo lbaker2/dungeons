@@ -26,7 +26,25 @@ export type Campaign = {
   questDc: number
   failedLoadouts: string[][]
   completed: boolean
+  // The Wizard's rooms for the chosen path, and the Fighter's ready check on them.
+  rooms: PlannedRoom[]
+  readiness: Readiness | null
 }
+
+export type PlannedRoom = { id: string; name: string; dc: number; mod: number; odds: number }
+
+export type ReadyRoom = {
+  id: string
+  name: string
+  wizardOdds: number
+  confidence: number
+  needs: string[]
+  missing: string[]
+  verdict: 'ready' | 'needs-buff' | 'replan'
+  note: string
+}
+
+export type Readiness = { rooms: ReadyRoom[]; ready: boolean; override: string }
 
 export type Route = { name: string; note: string; chosen: boolean; dc?: number; mod?: number; odds?: number }
 
