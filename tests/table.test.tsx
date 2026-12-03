@@ -593,3 +593,15 @@ test('Jev reads through TypeSafe with the key fetched from a keyring command, on
   expect(lookups).toBe(1)
   expect(String(read.result)).not.toMatch(/ts-key-123/)
 })
+
+test('text is never cut through the middle of an emoji, and old halves are repaired on load', async ($, on) => {
+  const broken = 'Launch \ud83d'
+  engine(on, { 'campaign:/repo': { quest: broken, stage: 'tavern', party: [], fog: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const state = await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)
+  expect(String(state.result)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+  // An emoji that straddles a cut stays whole or goes whole.
+  const long = 'x'.repeat(199) + '🚀 rest'
+  const set = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: long } as never)
+  expect(String(set.result)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+})

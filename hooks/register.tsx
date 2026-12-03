@@ -164,7 +164,23 @@ const clampInt = (v: unknown, lo: number, hi: number, dflt: number) => {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : dflt
   return Math.min(hi, Math.max(lo, n))
 }
-const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+// Cuts text without splitting an emoji (a surrogate pair): a lone half of one
+// makes the request invalid, and every later request in that session with it.
+// Stray halves already in the text are replaced too.
+const cut = (s: string, max: number): string => {
+  const clean = s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
+  if (clean.length <= max) return clean
+  const end = /[\uD800-\uDBFF]/.test(clean.charAt(max - 1)) ? max - 1 : max
+  return clean.slice(0, end)
+}
+// Repairs saved state written before cut(): every string, however deep.
+const scrub = <T,>(v: T): T => {
+  if (typeof v === 'string') return cut(v, v.length) as T
+  if (Array.isArray(v)) return v.map(x => scrub(x)) as T
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)])) as T
+  return v
+}
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? cut(v.trim(), max) : '')
 const modsOf = (v: unknown): Modifier[] =>
   Array.isArray(v)
     ? v
@@ -180,7 +196,7 @@ export const hermitQuestionsOf = (text: string): string[] => {
     .map(line => line.replace(/^[\s>*\-\d.)]+/, '').trim())
     .filter(line => line.endsWith('?'))
     .slice(0, 3)
-  return asked.length > 0 ? asked : [text.trim().slice(0, 300)]
+  return asked.length > 0 ? asked : [cut(text.trim(), 300)]
 }
 const classKey = (cls: string) => cls.toLowerCase().replace(/^dungeons:/, '').trim()
 const titleCase = (s: string) => (s.toLowerCase() === 'dm' ? 'DM' : s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
@@ -283,7 +299,7 @@ async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec
         timeoutMs: 20000,
       })
     } catch (err) {
-      return `Jev couldn't be reached: ${err instanceof Error ? err.message.slice(0, 120) : 'no answer'}.`
+      return `Jev couldn't be reached: ${err instanceof Error ? cut(err.message, 120) : 'no answer'}.`
     }
     if (!res.ok) {
       // A rejected token may have been rotated in the keyring: read it again next time.
@@ -387,7 +403,7 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
 
 async function log($: EngineInterface, actor: string, kind: LedgerEntry['kind'], text: string): Promise<void> {
   const time = `${new Date(await $.clock.now()).toISOString().slice(11, 16)} UTC`
-  const entry: LedgerEntry = { round: await read($, round), time, actor, kind, text: text.slice(0, 400) }
+  const entry: LedgerEntry = { round: await read($, round), time, actor, kind, text: cut(text, 400) }
   await update($, ledger, list => [...list, entry].slice(-500))
   await writeLedgerFile($)
   await persist($)
@@ -457,13 +473,13 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    const [c, r, l, pr, mp] = await Promise.all([
+    const [c, r, l, pr, mp] = scrub(await Promise.all([
       $.store.get(storeKey('campaign')),
       $.store.get(storeKey('rolls')),
       $.store.get(storeKey('ledger')),
       $.store.get(storeKey('progress')),
       $.store.get(storeKey('map')),
-    ])
+    ]))
     if (mp && typeof mp === 'object') await update($, campaignMap, () => mp as CampaignMap)
     if (pr && typeof pr === 'object') await update($, progress, () => ({ ...blankProgress(), ...(pr as Partial<Progress>) }))
     if (c && typeof c === 'object') await update($, campaign, () => ({ ...blankCampaign(), ...(c as Partial<Campaign>) }))
@@ -1894,7 +1910,7 @@ export const register: Register = (on, options) => {
   // A class agent reporting back. A prophecy is kept word for word.
   on('agent.report', async ($, e, next) => {
     if (e.subagentType === `${PLUGIN}:oracle`) {
-      const answer = e.text.trim().slice(0, 400)
+      const answer = cut(e.text.trim(), 400)
       const question = pendingQuestions.shift() ?? 'a question'
       await update($, campaign, c =>
         c ? { ...c, prophecies: [...c.prophecies, { question, answer }].slice(-ORACLE_VISITS * 3) } : c,
@@ -1905,7 +1921,7 @@ export const register: Register = (on, options) => {
       await update($, campaign, c => (c ? { ...c, hermitQuestions: questions } : c))
       await log($, 'Hermit', 'turn', `asks: ${questions.map(q => `“${q}”`).join(' ')}`)
     } else if (e.subagentType.startsWith(`${PLUGIN}:`)) {
-      const first = e.text.replace(/\s+/g, ' ').trim().slice(0, 220)
+      const first = cut(e.text.replace(/\s+/g, ' ').trim(), 220)
       const verb = e.status === 'completed' ? 'reports' : e.status === 'failed' ? 'falls' : 'is stopped'
       await log($, titleCase(classKey(e.subagentType)), 'turn', `${verb}: ${first}${e.text.length > 220 ? '…' : ''}`)
     }
@@ -1917,7 +1933,7 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     if ((await read($, campaign)) !== null && /\bgit\s+commit\b/.test(e.command) && ran.deny === undefined && ran.isError !== true) {
       const msg = /-m\s+(?:"([^"]+)"|'([^']+)')/.exec(e.command)
-      const subject = (msg?.[1] ?? msg?.[2] ?? 'a commit').split('\n')[0]?.slice(0, 100) ?? 'a commit'
+      const subject = cut((msg?.[1] ?? msg?.[2] ?? 'a commit').split('\n')[0] ?? 'a commit', 100)
       await update($, campaign, c => (c ? { ...c, savePoint: subject } : c))
       await log($, 'Party', 'save', `cleared a room and left a save point: ${subject}`)
     }
