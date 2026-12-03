@@ -34,6 +34,7 @@ export const SHEETS: Sheet[] = [
       { name: 'Action Surge', text: 'Splits independent rooms across parallel workers.' },
       { name: 'Second Wind', text: 'Bisects its own changes when the build breaks.' },
       { name: 'Ready Check', text: 'Rates its own confidence and needs for every room before the crawl.' },
+      { name: 'Enchanted Blade', text: 'Carries up to three enchantments from the player: their own knowledge, binding, no slot.' },
     ],
     signature: 'Commits after every cleared room, leaving a save point.',
     weakness: 'Will brute-force a bad plan.',

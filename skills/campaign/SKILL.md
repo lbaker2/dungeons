@@ -30,6 +30,10 @@ Run them in order. Each has its own skill with the details; follow it when you r
 
 At any stage, a retreat outcome or a natural 1 sends the party to dungeons:retreat.
 
+## Enchantments
+
+The player can put their own knowledge on the Fighter's blade for this quest with `enchant`: a constraint or a fact only they know. It takes no buff slot, binds the Fighter, Cleric and Paladin, and counts at the ready check. Only the player enchants, three at most; dungeons:scout has the rules.
+
 ## Levels
 
 The party has a level, kept per project. It caps how big a quest can be, which classes can join and how many buffs each carries. Victories pay XP, and so do defeats with an honest retro; lucky rolls never do. See dungeons:levels. If a quest is too big for the party's level, split it in the tavern before anything else.

@@ -29,7 +29,13 @@ export type Campaign = {
   // The Wizard's rooms for the chosen path, and the Fighter's ready check on them.
   rooms: PlannedRoom[]
   readiness: Readiness | null
+  // The player's own knowledge on the Fighter's blade, for this quest only.
+  enchantments: Enchantment[]
 }
+
+// An enchantment: the player's words, binding on the party for this quest.
+// rooms holds the room ids it's cast on; empty means every room.
+export type Enchantment = { id: string; text: string; rooms: string[] }
 
 export type PlannedRoom = { id: string; name: string; dc: number; mod: number; odds: number }
 
@@ -42,6 +48,8 @@ export type ReadyRoom = {
   missing: string[]
   verdict: 'ready' | 'needs-buff' | 'replan'
   note: string
+  // The enchantments on this room when the Fighter answered.
+  enchantments: string[]
 }
 
 export type Readiness = { rooms: ReadyRoom[]; ready: boolean; override: string }

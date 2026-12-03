@@ -437,3 +437,59 @@ test('the Fighter takes the ready check before the crawl, and holds at the door 
   const goes = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
   expect(goes.deny).toBeUndefined()
 })
+
+test("the player's enchantments ride the Fighter's blade into the ready check and the brief", async ($, on) => {
+  let brief = ''
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    brief = e.prompt
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({
+    tool: 'mcp__dungeons__campaign_update',
+    quest: 'Team invites',
+    questDc: 10,
+    stage: 'scout',
+    party: [{ class: 'Fighter' }, { class: 'Wizard' }],
+  } as never)
+  await $.tool.call({
+    tool: 'mcp__dungeons__plan_rooms',
+    rooms: [
+      { id: 'r1', name: 'Invite endpoint', dc: 8 },
+      { id: 'r2', name: 'Invite email', dc: 8 },
+    ],
+  } as never)
+  const first = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }, { id: 'r2', confidence: 30 }] } as never)
+  expect(String(first.result)).toMatch(/ask the player whether they know something/)
+
+  const cast = await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'Reuse the mailer in app/mailers; no new dependencies.', rooms: ['r2', 'r9'] } as never)
+  expect(String(cast.result)).toMatch(/e1 is on the blade on Invite email/)
+  expect(String(cast.result)).toMatch(/left off: r9/)
+  expect(String(cast.result)).toMatch(/ready check is cleared/)
+  await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'Invites expire after a week.' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'Only admins invite.' } as never)
+  const full = await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'One more thing.' } as never)
+  expect(String(full.result)).toMatch(/already holds 3/)
+
+  const again = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }, { id: 'r2', confidence: 75 }] } as never)
+  expect(String(again.result)).toMatch(/Ready check passed/)
+  expect(String(again.result)).toMatch(/r2 Invite email: .* ✦ e1, e2, e3/)
+
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r2', prompt: 'Build the invite email.' })
+  expect(brief).toMatch(/Build the invite email\.\n\n## Enchantments on the blade/)
+  expect(brief).toMatch(/- e1 \(Invite email\): Reuse the mailer/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Only admins invite/ })).toBeTruthy()
+  await ui.unmount()
+
+  const lifted = await $.tool.call({ tool: 'mcp__dungeons__enchant', lift: 'e3', reason: 'Members can invite too.' } as never)
+  expect(String(lifted.result)).toMatch(/Lifted e3/)
+  expect(String(lifted.result)).not.toMatch(/ready check is cleared/)
+
+  await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'victory', merged: true } as never)
+  const state = await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)
+  expect(String(state.result)).not.toMatch(/Reuse the mailer/)
+})

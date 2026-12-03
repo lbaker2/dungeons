@@ -7,6 +7,7 @@ import type {
   CampaignMap,
   Milestone,
   Edge,
+  Enchantment,
   FogTile,
   LedgerEntry,
   Member,
@@ -51,7 +52,7 @@ import {
 // an earlier version stored, which outlives a reload.
 // ---------------------------------------------------------------------------
 
-const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-6' })
+const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-7' })
 const rolls = atom({ plugin: 'dungeons', key: 'rolls' } as const, [], { shape: 'rolls-1' })
 const paths = atom({ plugin: 'dungeons', key: 'paths' } as const, [], { shape: 'paths-1' })
 const ledger = atom({ plugin: 'dungeons', key: 'ledger' } as const, [], { shape: 'ledger-1' })
@@ -67,6 +68,14 @@ const PLUGIN = 'dungeons'
 const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
 const LEDGER_FILE = '.dungeons/ledger.md'
 const ORACLE_VISITS = 3
+// A blade holds three enchantments. Past that, it's a spec: take it to the tavern.
+const MAX_ENCHANTMENTS = 3
+// The classes that carry the enchantments into their turn, and what each does with them.
+const ENCHANTMENT_BRIEF: Record<string, string> = {
+  fighter: 'Build within them. If one turns out wrong or impossible, stop and report it rather than working around it: only the player can lift an enchantment.',
+  cleric: 'Repairs stay within them too. If a fix would break one, stop and report it.',
+  paladin: 'Check the work honors each one under the Lens of Law, and raise a blocker where it doesn\'t.',
+}
 
 const STAGES: { id: Stage; name: string }[] = [
   { id: 'tavern', name: 'Tavern' },
@@ -189,6 +198,19 @@ let cwd = ''
 // Questions taken up the mountain, in order, waiting for the Oracle's answer.
 const pendingQuestions: string[] = []
 
+// The enchantments cast on one room: those on every room and those on this one.
+function enchantmentsOn(list: Enchantment[], roomId: string): Enchantment[] {
+  return list.filter(x => x.rooms.length === 0 || x.rooms.includes(roomId))
+}
+
+function enchantmentBrief(c: Campaign, lead: string): string {
+  const lines = c.enchantments.map(x => {
+    const where = x.rooms.length ? x.rooms.map(r => c.rooms.find(room => room.id === r)?.name ?? r).join(', ') : 'every room'
+    return `- ${x.id} (${where}): ${x.text}`
+  })
+  return ['## Enchantments on the blade', 'These come from the player and bind this quest. ' + lead, ...lines].join('\n')
+}
+
 function storeKey(name: string): string {
   return `${name}:${cwd}`
 }
@@ -211,6 +233,7 @@ function blankCampaign(): Campaign {
     milestone: '',
     rooms: [],
     readiness: null,
+    enchantments: [],
   }
 }
 
@@ -567,6 +590,26 @@ export const register: Register = on => {
     })
 
     await $.tool.register({
+      name: 'enchant',
+      title: 'Enchant',
+      isDeferred: false,
+      description:
+        'Put the player\'s own knowledge on the Fighter\'s blade for this quest: a constraint or a fact only they know, such as "reuse the existing auth middleware" or "no new dependencies". ' +
+        'Only the player enchants: record their words, never your own idea, and don\'t suggest one unless a room is heading for a re-plan. ' +
+        `An enchantment takes no buff slot, binds the Fighter, Cleric and Paladin (each gets it in their brief), and counts at the ready check. A blade holds ${MAX_ENCHANTMENTS}. ` +
+        'Cast it on room ids, or on every room by leaving rooms out. Lift one with lift and the player\'s reason. Enchantments end when the quest is won.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'The player\'s words, as close to how they said them as you can.' },
+          rooms: { type: 'array', items: { type: 'string' }, description: 'Room ids from the plan. Leave out for every room.' },
+          lift: { type: 'string', description: 'The id of an enchantment to lift, such as e1.' },
+          reason: { type: 'string', description: 'Why the player lifted it.' },
+        },
+      },
+    })
+
+    await $.tool.register({
       name: 'map_update',
       title: 'Campaign map',
       isDeferred: false,
@@ -838,6 +881,7 @@ export const register: Register = on => {
       c.milestone = ''
       c.rooms = []
       c.readiness = null
+      c.enchantments = []
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
     }
@@ -959,6 +1003,9 @@ export const register: Register = on => {
       `Party: ${c.party.map(p => `${p.cls}${p.buffs.length ? ` [${p.buffs.join(', ')}]` : ''}`).join(', ') || '(none)'}`,
       `Fog: ${hidden} hidden, ${c.fog.filter(t => t.status === 'confirmed').length} confirmed, ${c.fog.filter(t => t.status === 'wrong').length} wrong`,
       `Save point: ${c.savePoint || '(none)'} · Retreats: ${c.retreats}`,
+      ...((c.enchantments ?? []).length > 0
+        ? [`Enchantments on the Fighter's blade: ${c.enchantments.map(x => `${x.id} “${x.text}”${x.rooms.length ? ` (${x.rooms.join(', ')})` : ''}`).join('; ')}`]
+        : []),
       `Oracle: ${c.oracleVisits} of ${ORACLE_VISITS} visits left`,
       `Milestone: ${c.milestone === 'side' ? 'side quest' : c.milestone || '(not linked yet: link it at the tavern door)'}`,
       `Party level ${lvl.level} (${lvl.title}), ${prog.xp} XP · quests up to DC ${lvl.maxDc}${c.questDc ? ` · this quest DC ${c.questDc}` : ''}`,
@@ -1021,6 +1068,8 @@ export const register: Register = on => {
             completed: won,
             stage: (won ? 'town' : 'scout') as Stage,
             party: cur.party.map(m => ({ ...m, buffs: [] })),
+            // Enchantments end with the quest; a defeat keeps them for the next attempt.
+            enchantments: won ? [] : cur.enchantments,
             failedLoadouts: won ? cur.failedLoadouts : [...cur.failedLoadouts, loadout],
           }
         : cur,
@@ -1253,10 +1302,12 @@ export const register: Register = on => {
     const carried = new Set(fighter?.buffs ?? [])
     const slots = slotsFor('fighter', lvl.level)
     const answers = (Array.isArray(a.rooms) ? a.rooms : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+    const enchantments = c.enchantments ?? []
     const checked: ReadyRoom[] = c.rooms.map(room => {
       const ans = answers.find(x => str(x.id, 20) === room.id)
+      const cast = enchantmentsOn(enchantments, room.id).map(x => x.id)
       if (!ans) {
-        return { id: room.id, name: room.name, wizardOdds: room.odds, confidence: 0, needs: [], missing: [], verdict: 'replan', note: 'The Fighter gave no answer for this room.' }
+        return { id: room.id, name: room.name, wizardOdds: room.odds, confidence: 0, needs: [], missing: [], verdict: 'replan', note: 'The Fighter gave no answer for this room.', enchantments: cast }
       }
       const confidence = clampInt(ans.confidence, 0, 100, 0) / 100
       const needs = Array.isArray(ans.needs) ? ans.needs.map(n => str(n, 60)).filter(Boolean).slice(0, 8) : []
@@ -1273,7 +1324,7 @@ export const register: Register = on => {
       } else if (missing.length > 0) {
         verdict = 'needs-buff'
       }
-      return { id: room.id, name: room.name, wizardOdds: room.odds, confidence, needs, missing, verdict, note: why }
+      return { id: room.id, name: room.name, wizardOdds: room.odds, confidence, needs, missing, verdict, note: why, enchantments: cast }
     })
     const ready = checked.every(r => r.verdict === 'ready')
     await update($, campaign, cur => (cur ? { ...cur, readiness: { rooms: checked, ready, override: '' } } : cur))
@@ -1296,13 +1347,79 @@ export const register: Register = on => {
       ready ? 'Ready check passed: every room is ready. The crawl can start.' : 'Ready check not passed. The crawl waits.',
       ...checked.map(r => {
         const gap = Math.round((r.wizardOdds - r.confidence) * 100)
-        const head = `${r.id} ${r.name}: Wizard ${pct(r.wizardOdds)}, Fighter ${pct(r.confidence)} (gap ${gap > 0 ? '+' : ''}${gap})`
+        const head = `${r.id} ${r.name}: Wizard ${pct(r.wizardOdds)}, Fighter ${pct(r.confidence)} (gap ${gap > 0 ? '+' : ''}${gap})${r.enchantments.length ? ` ✦ ${r.enchantments.join(', ')}` : ''}`
         if (r.verdict === 'ready') return `${head} → ready`
         if (r.verdict === 'needs-buff') return `${head} → needs a buff: ${r.missing.join(', ')}. Grant it at the muster (campaign_update party) if a slot is free, or forge one (dungeons:forge-buff), then check this room again.`
         return `${head} → re-plan: ${r.note || 'the confidence is too low'}. Send it back to the Wizard to split or re-rate (plan_rooms), then check again.`
       }),
-    ]
+      ...(checked.some(r => r.verdict === 'replan' && !r.note.startsWith('Needs '))
+        ? [
+            enchantments.length < MAX_ENCHANTMENTS
+              ? 'Before a re-plan, ask the player whether they know something that settles the low-confidence rooms. If they do, put it on the blade with enchant, and the Fighter answers again.'
+              : '',
+          ]
+        : []),
+    ].filter(Boolean)
     return { result: lines.join('\n') }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  // --- Enchantments: the player's own knowledge on the Fighter's blade ------
+
+  on('tool.run', { tool: 'mcp__dungeons__enchant' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table. Enchantments belong to a quest: start one in the tavern first.' }
+    const list = c.enchantments ?? []
+    // Before the crawl, a changed blade means the Fighter answers the ready check again.
+    const recheck = c.readiness !== null && c.readiness.override === '' && c.stage !== 'crawl' && c.rooms.length > 0
+    const lift = str(a.lift, 20)
+    if (lift) {
+      const gone = list.find(x => x.id === lift)
+      if (!gone) return { result: `No enchantment ${lift}. On the blade: ${list.map(x => x.id).join(', ') || 'none'}.` }
+      const reason = str(a.reason, 200)
+      await update($, campaign, cur => (cur ? { ...cur, enchantments: list.filter(x => x.id !== lift), readiness: recheck ? null : cur.readiness } : cur))
+      openPane($)
+      await log($, 'Player', 'campaign', `lifted the enchantment “${gone.text}”${reason ? `: ${reason}` : ''}`)
+      return {
+        result: [
+          `Lifted ${gone.id}: “${gone.text}”.`,
+          recheck ? 'The last ready check is cleared: have the Fighter take it again without it.' : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    }
+    const text = str(a.text, 200)
+    if (!text) return { result: 'Pass the player\'s words as text, or lift with an id.' }
+    if (list.length >= MAX_ENCHANTMENTS) {
+      return {
+        result: `The blade already holds ${MAX_ENCHANTMENTS} enchantments (${list.map(x => `${x.id} “${x.text}”`).join('; ')}). More than that is a spec, not an enchantment: take it back to the tavern and write it into the win condition or the fog tiles, or ask the player which one to lift.`,
+      }
+    }
+    const known = new Set(c.rooms.map(r => r.id))
+    const asked = Array.isArray(a.rooms) ? a.rooms.map(r => str(r, 20)).filter(Boolean) : []
+    const unknown = c.rooms.length > 0 ? asked.filter(r => !known.has(r)) : []
+    const rooms = asked.filter(r => !unknown.includes(r))
+    if (asked.length > 0 && rooms.length === 0) {
+      return { result: `None of those rooms are in the plan (${unknown.join(', ')}). The rooms are: ${c.rooms.map(r => r.id).join(', ')}.` }
+    }
+    let n = 1
+    while (list.some(x => x.id === `e${n}`)) n += 1
+    const ench: Enchantment = { id: `e${n}`, text, rooms }
+    await update($, campaign, cur => (cur ? { ...cur, enchantments: [...list, ench], readiness: recheck ? null : cur.readiness } : cur))
+    openPane($)
+    const where = rooms.length ? `on ${rooms.map(r => c.rooms.find(x => x.id === r)?.name ?? r).join(', ')}` : 'on every room'
+    await log($, 'Player', 'campaign', `enchanted the Fighter's blade ${where}: “${text}”`)
+    return {
+      result: [
+        `${ench.id} is on the blade ${where}: “${text}”. It takes no buff slot. ${MAX_ENCHANTMENTS - list.length - 1} of ${MAX_ENCHANTMENTS} left.`,
+        unknown.length ? `Not in the plan, so left off: ${unknown.join(', ')}.` : '',
+        'The Fighter, Cleric and Paladin get it in their brief when dispatched.',
+        recheck ? 'The last ready check is cleared: have the Fighter take it again with the enchantment.' : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The war table: the campaign map and milestones ----------------------
@@ -1473,6 +1590,16 @@ export const register: Register = on => {
         }
       }
       await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
+      const lead = ENCHANTMENT_BRIEF[cls]
+      if (lead !== undefined) {
+        const cur = await read($, campaign)
+        const list = cur?.enchantments ?? []
+        if (cur && list.length > 0) {
+          await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
+          await log($, titleCase(cls), 'campaign', `carries ${list.length} enchantment${list.length === 1 ? '' : 's'} from the player`)
+          return next({ ...e, prompt: `${e.prompt}\n\n${enchantmentBrief(cur, lead)}` })
+        }
+      }
     }
     if (type === `${PLUGIN}:oracle`) {
       const c = (await read($, campaign)) ?? blankCampaign()
@@ -1776,6 +1903,18 @@ export const register: Register = on => {
                   {member && member.buffs.length > 0 ? <Text> · {member.buffs.join(', ')}</Text> : ''}
                 </Text>
               )}
+              {picked.key === 'fighter' && (
+                <Text wrap="wrap">
+                  <Text dimColor>Enchantments </Text>
+                  <Text color="claude">{'✦'.repeat((c?.enchantments ?? []).length)}</Text>
+                  <Text dimColor>{'✧'.repeat(Math.max(0, MAX_ENCHANTMENTS - (c?.enchantments ?? []).length))}</Text>
+                  {(c?.enchantments ?? []).length > 0 ? (
+                    <Text> · {(c?.enchantments ?? []).map(x => x.text).join('; ')}</Text>
+                  ) : (
+                    <Text dimColor> from the player, no slot</Text>
+                  )}
+                </Text>
+              )}
             </Box>
 
             <Box flexDirection="column">
@@ -1998,6 +2137,7 @@ export const register: Register = on => {
                   <Text dimColor>
                     {' '}W {pct(room.odds)}
                     {rr ? ` · F ${pct(rr.confidence)}` : ''}
+                    {enchantmentsOn(c.enchantments ?? [], room.id).length > 0 ? ` · ✦${enchantmentsOn(c.enchantments ?? [], room.id).length}` : ''}
                     {rr && rr.verdict === 'needs-buff' ? ` · needs ${rr.missing.join(', ')}` : ''}
                     {rr && rr.verdict === 'replan' ? ' · re-plan' : ''}
                   </Text>
@@ -2074,10 +2214,20 @@ export const register: Register = on => {
               const slots = slotsFor(m.cls, lvl.level)
               const pips = '◆'.repeat(m.buffs.length) + '◇'.repeat(Math.max(0, slots - m.buffs.length))
               return (
-                <Text wrap="wrap">
-                  {m.cls.padEnd(8, ' ')} <Text color="suggestion">{pips}</Text>{' '}
-                  <Text dimColor>{m.buffs.join(', ')}</Text>
-                </Text>
+                <Box flexDirection="column">
+                  <Text wrap="wrap">
+                    {m.cls.padEnd(8, ' ')} <Text color="suggestion">{pips}</Text>{' '}
+                    <Text dimColor>{m.buffs.join(', ')}</Text>
+                  </Text>
+                  {m.cls.toLowerCase() === 'fighter' &&
+                    (c.enchantments ?? []).map(x => (
+                      <Text wrap="wrap">
+                        <Text color="claude">{'         ✦ '}</Text>
+                        {x.text}
+                        <Text dimColor>{x.rooms.length ? ` (${x.rooms.join(', ')})` : ''}</Text>
+                      </Text>
+                    ))}
+                </Box>
               )
             })}
           </Box>

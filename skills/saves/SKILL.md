@@ -7,7 +7,7 @@ description: The review stage of a Dungeons & Deployments campaign. The Paladin 
 
 1. Call `campaign_update` with `stage: "saves"`.
 2. Decide the lenses. Lens of Warding (security) and Lens of Law (conventions) are always equipped. Add lenses that fit the terrain, such as Lens of Clarity (dungeons:lens-clarity) for front-end work, and record them as the Paladin's buffs.
-3. Dispatch **dungeons:paladin** with the diff and its lenses. It rolls one save per lens and sorts findings into the loot table.
+3. Dispatch **dungeons:paladin** with the diff and its lenses. It rolls one save per lens and sorts findings into the loot table. The plugin adds the player's enchantments to its brief, and work that breaks one is a blocker.
 4. Fix what it found with the Fighter (and the Cleric for tests):
    - **Blockers**: must be fixed. No round limit.
    - **Should-fix**: at most two rounds, then they become side quests.

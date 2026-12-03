@@ -28,7 +28,7 @@ This repository is private: it installs only for people who can read it on GitHu
 | **The war table** (Map tab) | The campaign map from your Linear initiative: arcs with their villains, milestones and their routes, and the quests that moved each one. |
 | **Levels** (pane tabs) | The party's level and XP bar, a level-up banner, the **Party** tab with every character's player sheet (stat block, abilities, buff slots at this level, gear, and their record of turns, rolls and quests), and the **Vault** tab with the level ladder, every skill's record (attuned ★, proving ◆, flagged ⚠), loadouts that failed the current quest, and recent quests. Kept per project across sessions. |
 | **The ledger** (pane tab + file) | Every agent turn, report, roll, stage change, buff grant, fog flip, commit and retreat, grouped by round (one round per prompt you send). Written to `.dungeons/ledger.md` in the project as well. You never maintain it. |
-| **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `plan_rooms` and `ready_check` run the ready check. `map_update` and `milestone_reached` keep the campaign map. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
+| **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `plan_rooms` and `ready_check` run the ready check, and `enchant` puts the player's own knowledge on the Fighter's blade. `map_update` and `milestone_reached` keep the campaign map. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
 | **Class agents** | `dungeons:rogue` (spikes, in a throwaway worktree), `dungeons:wizard` (plans and odds), `dungeons:fighter` (builds and commits), `dungeons:cleric` (tests and repair), `dungeons:paladin` (review lenses), `dungeons:ranger` (research and tracing), `dungeons:bard` (handoffs and PRs), `dungeons:boss` (adversarial review), `dungeons:oracle` (an advisor of few words, three visits per quest), `dungeons:hermit` (answers only with questions), `dungeons:dungeon-master` (runs it all). |
 | **Stage skills** | `/dungeons:campaign` runs the whole flow. Each stage also works alone: `tavern`, `muster`, `scout`, `crawl`, `saves`, `boss-fight`, `town`, `retreat`. |
 | **Lenses** | `lens-warding` (security) and `lens-law` (conventions) are always equipped by the Paladin; `lens-clarity` (accessibility) is granted on front-end terrain. Add your own lens skills the same way. |
@@ -66,6 +66,18 @@ Run `/dungeons:war-table` to draw the map. The current arc is planned in full, w
 ## The ready check
 
 After the Wizard plans the rooms, the Fighter takes a turn before anything is built. It reads the spec, without the Wizard's odds, and answers for each room: its own confidence and the skills it would need. The plugin compares the two. A room is **ready**, **needs a buff** (grant it or forge it), or goes back for a **re-plan** (the Fighter is far less sure than the Wizard, or the room needs more skills than it can carry). The crawl can't start until every room is ready. Only you can wave the party through, and the ledger records it. The gap between the Wizard's odds and the Fighter's confidence shows on the table.
+
+## Enchantments
+
+An enchantment is your own knowledge put on the Fighter's blade for one quest: a constraint or a fact only you know, like "reuse the existing auth middleware" or "no new dependencies". Say it, and the DM records it in your words with `enchant`, on the rooms it touches or on every room.
+
+- **Only you enchant.** The DM never casts one from its own idea, though it will ask before sending a low-confidence room back for a re-plan.
+- **No buff slot.** The blade holds three. A fourth means it belongs in the spec, so it goes back to the tavern.
+- **It binds.** The plugin adds your enchantments to the Fighter's, Cleric's and Paladin's briefs on its own. The Paladin checks the work honors them, and breaking one is a blocker.
+- **It counts at the ready check.** Casting or lifting one before the crawl clears the check, so the Fighter answers again with it on the blade. One that settles a doubt raises its confidence; one that rules out the easy road may lower it.
+- **It can be wrong.** If the Fighter finds one impossible, it stops and reports rather than working around it. Only you can lift it.
+
+Enchantments show under the Fighter on the Table tab (✦) and on its player sheet. They end when the quest is won; a defeat keeps them for the next attempt.
 
 ## Leveling up
 

@@ -22,6 +22,19 @@ description: The choose-your-own-adventure stage of a Dungeons & Deployments cam
    - **Needs a buff**: grant the missing skill at the muster if a slot is free (`campaign_update` party), or forge one (dungeons:forge-buff), then check that room again.
    - **Re-plan**: the Fighter is far less sure than the Wizard, or the room needs more skills than it can carry. Send it back to the Wizard to split or re-rate (`plan_rooms`), then check again.
 
+   Before a re-plan for low confidence, ask the player one question: do they know something that settles it? If they do, that's an **enchantment** (see below), and the Fighter answers the room again with it on the blade.
+
    A wide gap between the Wizard's odds and the Fighter's confidence is the most useful thing on the table: show it to the player. Only the player can wave the party through an unfinished check (`ready_check` with `override` and their reason), and the ledger records it.
+
+## Enchantments
+
+An enchantment is the player's own knowledge put on the Fighter's blade for this quest: a constraint or a fact only they know, such as "reuse the existing auth middleware" or "no new dependencies". Record it with `enchant`, in the player's words, on the rooms it touches or on every room.
+
+- **Only the player enchants.** Never cast one from your own idea or the Wizard's. You may ask for one when a room is heading for a re-plan.
+- **No slot.** It isn't a buff and doesn't count against the Fighter's slots. The blade holds three; a fourth means the knowledge belongs in the spec, so take it back to the tavern.
+- **It binds.** The plugin adds the enchantments to the brief of the Fighter, the Cleric and the Paladin when they're dispatched. The Paladin checks the work honors them under the Lens of Law.
+- **It counts.** Casting or lifting one before the crawl clears the last ready check, so the Fighter answers again with it on the blade.
+- **It can be wrong.** If the Fighter finds one wrong or impossible, it stops and reports. Put that to the player, and lift it (`enchant` with `lift` and their reason) only on their word.
+- Enchantments last until the quest is won. A defeat keeps them for the next attempt; the retro may lift one.
 
 **Leave when** a path is chosen, the spec is written, and the ready check has passed. Then crawl (dungeons:crawl).

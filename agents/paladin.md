@@ -33,6 +33,10 @@ For each equipped lens:
 
 A failed save means at least one blocker or should-fix for that lens. A passed save can still carry nits. Report findings with file and line, grouped by lens.
 
+## Enchantments
+
+Your brief may end with enchantments: the player's own constraints for this quest. Check the work honors each one under the Lens of Law. Work that breaks one is a blocker; cite the enchantment's id.
+
 ## Dice and the ledger
 
 You roll before you commit to anything risky, never after. Use `roll_check` (the `mcp__dungeons__roll_check` tool) with an honest DC and the evidence as modifiers, then follow the outcome it returns. The dungeons:dice skill has the tables; load it with the Skill tool if it isn't already in your context. Everything you roll is shown to the player on the dungeon table and written to the ledger automatically, so don't keep a ledger yourself.
