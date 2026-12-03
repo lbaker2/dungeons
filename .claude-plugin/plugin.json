@@ -17,24 +17,40 @@
   "types": "./types/index.d.ts",
   "license": "MIT",
   "userConfig": {
-    "jev_endpoint": {
+    "jev_api": {
       "type": "string",
-      "title": "Jev endpoint",
-      "description": "The URL that runs Jev for the crystal ball, such as https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run. Leave blank to use the fallback seer.",
+      "title": "Jev provider",
+      "description": "Where the crystal ball calls Jev: typesafe (TypeSafe's own API, with a TypeSafe key) or cloudflare (Workers AI, with a Cloudflare token).",
+      "options": [
+        "typesafe",
+        "cloudflare"
+      ],
+      "default": "typesafe"
+    },
+    "jev_token_command": {
+      "type": "string",
+      "title": "Jev token command",
+      "description": "A command that prints the Jev API key, run once a session, so the key stays in your keyring. For example: op read op://Private/TypeSafe/credential, or security find-generic-password -s typesafe -w. Leave blank to use the token below or the fallback seer.",
       "default": ""
     },
     "jev_token": {
       "type": "string",
       "title": "Jev API token",
-      "description": "The bearer token for the Jev endpoint, such as a Cloudflare API token with Workers AI access.",
+      "description": "The API key itself, kept in Claude Code's secure storage. Leave blank if you use the token command.",
       "sensitive": true,
+      "default": ""
+    },
+    "jev_endpoint": {
+      "type": "string",
+      "title": "Jev endpoint",
+      "description": "Blank uses TypeSafe's API. For Cloudflare: https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run.",
       "default": ""
     },
     "jev_model": {
       "type": "string",
       "title": "Jev model",
-      "description": "The model name the endpoint expects.",
-      "default": "typesafe/jev"
+      "description": "Blank uses jev-latest for TypeSafe and typesafe/jev for Cloudflare.",
+      "default": ""
     }
   }
 }

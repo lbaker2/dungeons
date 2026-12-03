@@ -73,7 +73,15 @@ const LEDGER_FILE = '.dungeons/ledger.md'
 const ORACLE_VISITS = 3
 // The crystal ball's seer. Jev when the player set an endpoint and token; a
 // fallback agent otherwise. Set from the plugin's options at load.
-let jev = { endpoint: '', token: '', model: 'typesafe/jev' }
+// api 'typesafe' calls TypeSafe directly; 'cloudflare' wraps the request for Workers AI.
+// The token comes from the option, or from tokenCommand (a keyring lookup) run once a session.
+let jev = { api: 'typesafe', endpoint: '', token: '', tokenCommand: '', model: '' }
+let jevTokenCache = ''
+const JEV_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
+  typesafe: { endpoint: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' },
+  cloudflare: { endpoint: '', model: 'typesafe/jev' },
+}
+const jevReady = (): boolean => jev.endpoint !== '' && (jev.token !== '' || jev.tokenCommand !== '')
 const BALL_FALLBACK = `${'dungeons'}:crystal-ball`
 const CALIBRATION_FILE = '.dungeons/calibration.jsonl'
 
@@ -220,49 +228,71 @@ function enchantmentBrief(c: Campaign, lead: string): string {
   return ['## Enchantments on the blade', 'These come from the player and bind this quest. ' + lead, ...lines].join('\n')
 }
 
+// The Jev token: the option if set, else the keyring command's first line,
+// kept in memory for the session and never stored, logged or shown.
+async function jevToken($: EngineInterface): Promise<string | { error: string }> {
+  if (jev.token) return jev.token
+  if (jevTokenCache) return jevTokenCache
+  if (!jev.tokenCommand) return { error: 'no token or token command in the plugin\'s options' }
+  try {
+    const run = await $.process.run(['sh', '-c', jev.tokenCommand], { timeoutMs: 60000 })
+    const token = run.stdout.split('\n')[0]?.trim() ?? ''
+    if (run.exitCode !== 0 || !token) return { error: `the token command exited ${run.exitCode}${token ? '' : ' with no token'}` }
+    jevTokenCache = token
+    return token
+  } catch {
+    return { error: 'the token command didn\'t finish' }
+  }
+}
+
 // Asks Jev one yes-or-no question per room and reads back its probability.
 // Returns the readings, or why the ball stayed dark.
 async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec: string }[]): Promise<Reading[] | string> {
-  if (!jev.endpoint || !jev.token) return 'Jev isn\'t set up (no endpoint or token in the plugin\'s options; /dungeons:setup says how).'
+  if (!jevReady()) return 'Jev isn\'t set up (no token or token command in the plugin\'s options; /dungeons:setup says how).'
+  const token = await jevToken($)
+  if (typeof token !== 'string') return `Jev's token couldn't be read: ${token.error}.`
   const hidden = c.fog.filter(t => t.status === 'hidden').map(t => t.text)
   const out: Reading[] = []
   for (const room of rooms) {
     const name = c.rooms.find(r => r.id === room.id)?.name ?? room.id
-    const body = JSON.stringify({
-      model: jev.model,
-      input: {
-        state: {
-          quest: c.quest,
-          winCondition: c.winCondition,
-          room: name,
-          spec: room.spec,
-          playerConstraints: enchantmentsOn(c.enchantments, room.id).map(x => x.text),
-          unconfirmedAssumptions: hidden,
-        },
-        questions: {
-          clears: {
-            type: 'noul',
-            instructions: 'Will an AI coding agent build this room and meet its done condition on the first attempt?',
-            criteria: {
-              true: 'The room is built and meets its done condition on the first attempt, with no retreat to an earlier save point.',
-              false: 'The first attempt fails, stalls, or has to retreat and try again.',
-            },
-          },
+    const constraints = enchantmentsOn(c.enchantments, room.id).map(x => x.text)
+    const state = [
+      `Quest: ${c.quest}`,
+      c.winCondition ? `Win condition: ${c.winCondition}` : '',
+      `Room: ${name}`,
+      `Spec: ${room.spec}`,
+      constraints.length ? `Constraints from the player: ${constraints.join('; ')}` : '',
+      hidden.length ? `Unconfirmed assumptions: ${hidden.join('; ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+    const questions = {
+      clears: {
+        type: 'noul',
+        instructions: 'Will an AI coding agent build this room and meet its done condition on the first attempt?',
+        criteria: {
+          true: 'The room is built and meets its done condition on the first attempt, with no retreat to an earlier save point.',
+          false: 'The first attempt fails, stalls, or has to retreat and try again.',
         },
       },
-    })
+    }
+    const body = JSON.stringify(jev.api === 'cloudflare' ? { model: jev.model, input: { state, questions } } : { model: jev.model, state, questions })
     let res
     try {
       res = await $.http.fetch(jev.endpoint, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${jev.token}` },
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body,
         timeoutMs: 20000,
       })
     } catch (err) {
       return `Jev couldn't be reached: ${err instanceof Error ? err.message.slice(0, 120) : 'no answer'}.`
     }
-    if (!res.ok) return `Jev answered ${res.status}.`
+    if (!res.ok) {
+      // A rejected token may have been rotated in the keyring: read it again next time.
+      if (res.status === 401 || res.status === 403) jevTokenCache = ''
+      return `Jev answered ${res.status}.`
+    }
     let p: unknown
     try {
       const j = JSON.parse(res.text) as { result?: { answers?: Record<string, { noul?: unknown }> }; answers?: Record<string, { noul?: unknown }> }
@@ -419,11 +449,17 @@ function upsertSkill(skills: SkillRecord[], name: string, patch: Partial<SkillRe
 // ---------------------------------------------------------------------------
 
 export const register: Register = (on, options) => {
+  const opt = (k: string): string => (typeof options[k] === 'string' ? (options[k] as string).trim() : '')
+  const api = opt('jev_api') === 'cloudflare' ? 'cloudflare' : 'typesafe'
+  const defaults = JEV_DEFAULTS[api] ?? { endpoint: '', model: '' }
   jev = {
-    endpoint: typeof options.jev_endpoint === 'string' ? options.jev_endpoint.trim() : '',
-    token: typeof options.jev_token === 'string' ? options.jev_token.trim() : '',
-    model: typeof options.jev_model === 'string' && options.jev_model.trim() ? options.jev_model.trim() : 'typesafe/jev',
+    api,
+    endpoint: opt('jev_endpoint') || defaults.endpoint,
+    token: opt('jev_token'),
+    tokenCommand: opt('jev_token_command'),
+    model: opt('jev_model') || defaults.model,
   }
+  jevTokenCache = ''
   // --- Session ------------------------------------------------------------
 
   on('session.start', async ($, e, next) => {
@@ -1180,7 +1216,7 @@ export const register: Register = (on, options) => {
         ? [`Enchantments on the Fighter's blade: ${c.enchantments.map(x => `${x.id} “${x.text}”${x.rooms.length ? ` (${x.rooms.join(', ')})` : ''}`).join('; ')}`]
         : []),
       `Oracle: ${c.oracleVisits} of ${ORACLE_VISITS} visits left`,
-      `Crystal ball: ${jev.endpoint && jev.token ? 'Jev is set up' : jev.endpoint ? 'Jev has an endpoint but no token, so the fallback seer (dungeons:crystal-ball) reads' : 'the fallback seer (dungeons:crystal-ball) reads; Jev isn\'t set up'}`,
+      `Crystal ball: ${jevReady() ? `Jev is set up (${jev.api === 'cloudflare' ? 'through Cloudflare' : 'TypeSafe direct'}, token from ${jev.token ? 'the plugin\'s options' : 'the token command'})` : !jev.endpoint ? 'Cloudflare is chosen for Jev but there\'s no endpoint, so the fallback seer (dungeons:crystal-ball) reads' : 'the fallback seer (dungeons:crystal-ball) reads; Jev isn\'t set up'}`,
       `Milestone: ${c.milestone === 'side' ? 'side quest' : c.milestone || '(not linked yet: link it at the tavern door)'}`,
       `Party level ${lvl.level} (${lvl.title}), ${prog.xp} XP · quests up to DC ${lvl.maxDc}${c.questDc ? ` · this quest DC ${c.questDc}` : ''}`,
       ...(c.failedLoadouts.length > 0
@@ -2187,7 +2223,7 @@ export const register: Register = (on, options) => {
                       {cl.label}
                     </Text>
                     <Text dimColor>
-                      {' '}· {cl.read} rooms read and played · {jev.endpoint && jev.token ? 'Jev' : 'fallback seer'}
+                      {' '}· {cl.read} rooms read and played · {jevReady() ? 'Jev' : 'fallback seer'}
                     </Text>
                   </Text>
                   <Text dimColor wrap="wrap">

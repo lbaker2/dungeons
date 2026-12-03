@@ -10,7 +10,7 @@ Run agentic software work as a D&D campaign. You're the player. The plugin gives
 | **git** | Save points: the Fighter commits after every room | Yes. Play inside a git repository. |
 | **A GitHub credential** | Installing, while this repository is private | Yes, for now: an SSH key, or `gh auth login` then `gh auth setup-git` |
 | **Linear** (MCP server or connector) | The war table, which reads your initiative, projects and milestones | Optional. Without it every quest is a side quest. |
-| **Jev** (endpoint and token) | The crystal ball's first-choice seer | Optional. Without it the ball falls back to Sonnet. |
+| **Jev** (a TypeSafe API key, in your keyring or Claude Code) | The crystal ball's first-choice seer | Optional. Without it the ball falls back to Sonnet. |
 | **GitHub CLI** (`gh`, signed in) | The Bard opening the pull request at the return to town | Optional. Without it the Bard writes the PR description and you open the PR. |
 
 No API key goes into the plugin for Claude itself: it runs on your Claude Code sign-in.
@@ -53,22 +53,37 @@ No API key goes into the plugin for Claude itself: it runs on your Claude Code s
 
 ### Jev for the crystal ball
 
-[Jev](https://developers.cloudflare.com/ai/models/typesafe/jev/) is TypeSafe's classification model. The plugin calls it through Cloudflare Workers AI.
+[Jev](https://flaviocopes.com/jev-api-key/) is TypeSafe's classification model. The plugin calls TypeSafe's own API by default (`https://api.typesafe.ai/v1/systemone`, model `jev-latest`) with a TypeSafe API key from [console.typesafe.ai/keys](https://console.typesafe.ai/keys).
 
-1. In the Cloudflare dashboard, copy your **Account ID** (on the account's overview page).
-2. Create an **API token** with Workers AI access (My Profile, API Tokens, Create Token, the Workers AI template).
-3. Save both in the plugin's options. Keep the token out of your shell history by reading it from a variable:
+**Keep the key in your keyring (recommended).** Set `jev_token_command` to a command that prints the key. The plugin runs it once a session, keeps the key in memory only, and reads it again if TypeSafe rejects it, so rotating the key in your keyring is all you ever do. Nothing is copied into Claude Code.
 
-   ```
-   claude plugin configure dungeons        # shows the options and which are unset
-   printf '{"jev_endpoint":"https://api.cloudflare.com/client/v4/accounts/%s/ai/run","jev_token":"%s"}' \
-     "$CF_ACCOUNT_ID" "$CF_API_TOKEN" | claude plugin configure dungeons --values-stdin
-   ```
+| Keyring | `jev_token_command` |
+|---|---|
+| 1Password | `op read op://Private/TypeSafe/credential` |
+| macOS Keychain | `security find-generic-password -s typesafe -w` |
+| pass | `pass show typesafe/api-key` |
+| Bitwarden | `bw get password typesafe` |
+| Linux Secret Service | `secret-tool lookup service typesafe` |
+| An environment variable | `printenv TYPESAFE_API_KEY` |
 
-   The token is kept in Claude Code's secure storage, not in `settings.json`. Leave `jev_model` as `typesafe/jev` unless your endpoint names it differently. Another gateway that serves Jev works too if it takes the same request (`model`, then `input` with `state` and `questions`).
-4. Start a new session (or `/reload-plugins`) and run `/dungeons:setup`: the crystal ball line should say Jev is set up.
+Use your own item's name or path. Save it with:
 
-Jev is in early access. If Cloudflare refuses the model, your account may need access first; until then the ball reads with Sonnet. If Jev ever fails mid-quest, the ball falls back to Sonnet for that reading and the ledger says why.
+```
+claude plugin configure dungeons        # shows the options and which are unset
+echo '{"jev_token_command":"op read op://Private/TypeSafe/credential"}' | claude plugin configure dungeons --values-stdin
+```
+
+The command runs with `sh -c` in your project folder, on your machine. If your keyring asks you to unlock it (Touch ID, a master password), that happens the first time the crystal ball is consulted in a session. A keyring that needs a signed-in session (`op signin`, `bw unlock`) has to be unlocked in the shell Claude Code started from.
+
+**Or store the key in Claude Code.** Set `jev_token` instead and Claude Code keeps it in its secure storage. Pipe it in from a variable so it stays out of your shell history:
+
+```
+printf '{"jev_token":"%s"}' "$TYPESAFE_API_KEY" | claude plugin configure dungeons --values-stdin
+```
+
+**Through Cloudflare instead.** Set `jev_api` to `cloudflare`, `jev_endpoint` to `https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run`, and the token (or token command) to a Cloudflare API token with Workers AI access. The model defaults to `typesafe/jev`.
+
+Then start a new session (or `/reload-plugins`) and run `/dungeons:setup`: the crystal ball line says whether Jev is set up and where its token comes from. If Jev fails mid-quest, the ball falls back to Sonnet for that reading and the ledger says why, without ever showing the key.
 
 ## What's inside
 

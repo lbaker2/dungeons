@@ -537,7 +537,7 @@ test('without Jev the crystal ball falls back to its seer, and played rooms scor
   await ui.unmount()
 })
 
-test('Jev reads the rooms when set up, and a clear ball can send a room back', { options: { jev_endpoint: 'https://jev.example/run', jev_token: 'tok' } }, async ($, on) => {
+test('Jev reads the rooms when set up, and a clear ball can send a room back', { options: { jev_api: 'cloudflare', jev_endpoint: 'https://jev.example/run', jev_token: 'tok' } }, async ($, on) => {
   let sent = ''
   on('http.fetch', (_, e) => {
     sent = String(e.init?.body ?? '')
@@ -554,10 +554,42 @@ test('Jev reads the rooms when set up, and a clear ball can send a room back', {
   const read = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
   expect(String(read.result)).toMatch(/Jev; Clear, 30 rooms scored/)
   expect(String(read.result)).toMatch(/r1 Invite endpoint: ball 92%/)
-  expect(sent).toMatch(/"model":"typesafe\/jev"/)
+  expect(sent).toMatch(/"model":"typesafe\/jev","input":\{"state":"Quest: Team invites/)
   expect(sent).toMatch(/"type":"noul"/)
 
   const check = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 85 }, { id: 'r2', confidence: 85 }] } as never)
   expect(String(check.result)).toMatch(/r1 Invite endpoint: .* → ready/)
   expect(String(check.result)).toMatch(/r2 Invite email: .* → re-plan: The crystal ball, proven on 30 rooms, reads 30%/)
+})
+
+test('Jev reads through TypeSafe with the key fetched from a keyring command, once a session', { options: { jev_token_command: 'op read op://Private/TypeSafe/credential' } }, async ($, on) => {
+  let url = ''
+  let auth = ''
+  let body = ''
+  let lookups = 0
+  on('process.run', (_, e) => {
+    lookups += 1
+    expect(e.argv).toEqual(['sh', '-c', 'op read op://Private/TypeSafe/credential'])
+    return { value: { exitCode: 0, stdout: 'ts-key-123\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('http.fetch', (_, e) => {
+    url = e.url
+    auth = String((e.init?.headers as Record<string, string> | undefined)?.authorization ?? '')
+    body = String(e.init?.body ?? '')
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ model: 'jev-1.13.0', answers: { clears: { type: 'noul', noul: 0.81 } } }) } }
+  })
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  const state = await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)
+  expect(String(state.result)).toMatch(/Crystal ball: Jev is set up \(TypeSafe direct, token from the token command\)/)
+  await $.tool.call(PLANNED)
+
+  const read = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
+  expect(String(read.result)).toMatch(/r1 Invite endpoint: ball 81%/)
+  expect(url).toBe('https://api.typesafe.ai/v1/systemone')
+  expect(auth).toBe('Bearer ts-key-123')
+  expect(body).toMatch(/^\{"model":"jev-latest","state":"Quest: Team invites/)
+  expect(lookups).toBe(1)
+  expect(String(read.result)).not.toMatch(/ts-key-123/)
 })
