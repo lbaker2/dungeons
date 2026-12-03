@@ -537,12 +537,12 @@ test('without Jev the crystal ball falls back to its seer, and played rooms scor
   await ui.unmount()
 })
 
-test('Jev reads the rooms when set up, and a clear ball can send a room back', { options: { jev_api: 'cloudflare', jev_endpoint: 'https://jev.example/run', jev_token: 'tok' } }, async ($, on) => {
+test('Jev reads the rooms when set up, and a clear ball can send a room back', { options: { jev_token: 'tok' } }, async ($, on) => {
   let sent = ''
   on('http.fetch', (_, e) => {
     sent = String(e.init?.body ?? '')
     const p = sent.includes('Invite email') ? 0.3 : 0.92
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ result: { answers: { clears: { type: 'noul', noul: p } } }, success: true }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ model: 'jev-1.13.0', answers: { clears: { type: 'noul', noul: p } } }) } }
   })
   // Thirty played rooms where the ball was better calibrated than the party.
   const calibration = Array.from({ length: 30 }, (_, i) => ({ quest: 'q', room: `x${i}`, cleared: i % 3 !== 0, wizard: 0.8, fighter: 0.8, ball: i % 3 !== 0 ? 0.9 : 0.2, seer: 'Jev', at: 0 }))
@@ -554,7 +554,7 @@ test('Jev reads the rooms when set up, and a clear ball can send a room back', {
   const read = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
   expect(String(read.result)).toMatch(/Jev; Clear, 30 rooms scored/)
   expect(String(read.result)).toMatch(/r1 Invite endpoint: ball 92%/)
-  expect(sent).toMatch(/"model":"typesafe\/jev","input":\{"state":"Quest: Team invites/)
+  expect(sent).toMatch(/^\{"model":"jev-latest","state":"Quest: Team invites/)
   expect(sent).toMatch(/"type":"noul"/)
 
   const check = await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 85 }, { id: 'r2', confidence: 85 }] } as never)
@@ -582,7 +582,7 @@ test('Jev reads through TypeSafe with the key fetched from a keyring command, on
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
   const state = await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)
-  expect(String(state.result)).toMatch(/Crystal ball: Jev is set up \(TypeSafe direct, token from the token command\)/)
+  expect(String(state.result)).toMatch(/Crystal ball: Jev is set up \(key from the token command\)/)
   await $.tool.call(PLANNED)
 
   const read = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)

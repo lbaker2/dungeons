@@ -53,7 +53,7 @@ No API key goes into the plugin for Claude itself: it runs on your Claude Code s
 
 ### Jev for the crystal ball
 
-[Jev](https://flaviocopes.com/jev-api-key/) is TypeSafe's classification model. The plugin calls TypeSafe's own API by default (`https://api.typesafe.ai/v1/systemone`, model `jev-latest`) with a TypeSafe API key from [console.typesafe.ai/keys](https://console.typesafe.ai/keys).
+[Jev](https://flaviocopes.com/jev-api-key/) is TypeSafe's classification model. The plugin calls TypeSafe's API (`https://api.typesafe.ai/v1/systemone`, model `jev-latest`) with a TypeSafe API key from [console.typesafe.ai/keys](https://console.typesafe.ai/keys).
 
 **Keep the key in your keyring (recommended).** Set `jev_token_command` to a command that prints the key. The plugin runs it once a session, keeps the key in memory only, and reads it again if TypeSafe rejects it, so rotating the key in your keyring is all you ever do. Nothing is copied into Claude Code.
 
@@ -80,8 +80,6 @@ The command runs with `sh -c` in your project folder, on your machine. If your k
 ```
 printf '{"jev_token":"%s"}' "$TYPESAFE_API_KEY" | claude plugin configure dungeons --values-stdin
 ```
-
-**Through Cloudflare instead.** Set `jev_api` to `cloudflare`, `jev_endpoint` to `https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run`, and the token (or token command) to a Cloudflare API token with Workers AI access. The model defaults to `typesafe/jev`.
 
 Then start a new session (or `/reload-plugins`) and run `/dungeons:setup`: the crystal ball line says whether Jev is set up and where its token comes from. If Jev fails mid-quest, the ball falls back to Sonnet for that reading and the ledger says why, without ever showing the key.
 
@@ -136,7 +134,7 @@ After the Wizard plans the rooms, the Fighter takes a turn before anything is bu
 
 The Wizard and the Fighter both belong to the party, so their estimates share its blind spots. The crystal ball is a third estimate from outside it. It sees each room's spec, never anyone's odds, and gives one number: the chance the Fighter clears that room on the first attempt.
 
-- **Jev first.** [Jev](https://developers.cloudflare.com/ai/models/typesafe/jev/), TypeSafe's classification model, answers a yes-or-no question with a calibrated probability, and costs a fraction of a cent per room. Set it up as in [Jev for the crystal ball](#jev-for-the-crystal-ball).
+- **Jev first.** [Jev](https://flaviocopes.com/jev-api-key/), TypeSafe's classification model, answers a yes-or-no question with a calibrated probability, and costs a fraction of a cent per room. Set it up as in [Jev for the crystal ball](#jev-for-the-crystal-ball).
 - **Sonnet as fallback.** With no Jev, or when Jev doesn't answer, the DM dispatches `dungeons:crystal-ball`, an agent on `sonnet` that reads the specs and the code and gives its own number per room. Change `model:` in `agents/crystal-ball.md` to use another model.
 - **Clarity is earned.** After each room the DM records whether it was cleared on the first attempt. That scores the Wizard, the Fighter and the ball (Brier scores in the Vault tab), and every scored room is appended to `.dungeons/calibration.jsonl`, labelled data for training a classifier of your own later. The ball reads **cloudy** under 10 scored rooms, **hazy** after that, and **clear** at 30 once it's better calibrated than both the Wizard and the Fighter. Cloudy and hazy, it only advises. Clear, a room it reads below 50% goes back for a re-plan at the ready check.
 

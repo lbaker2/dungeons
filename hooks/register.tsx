@@ -73,15 +73,12 @@ const LEDGER_FILE = '.dungeons/ledger.md'
 const ORACLE_VISITS = 3
 // The crystal ball's seer. Jev when the player set an endpoint and token; a
 // fallback agent otherwise. Set from the plugin's options at load.
-// api 'typesafe' calls TypeSafe directly; 'cloudflare' wraps the request for Workers AI.
-// The token comes from the option, or from tokenCommand (a keyring lookup) run once a session.
-let jev = { api: 'typesafe', endpoint: '', token: '', tokenCommand: '', model: '' }
+// Jev is called on TypeSafe's own API. The key comes from the option, or from
+// tokenCommand (a keyring lookup) run once a session.
+const JEV_ENDPOINT = 'https://api.typesafe.ai/v1/systemone'
+let jev = { token: '', tokenCommand: '', model: 'jev-latest' }
 let jevTokenCache = ''
-const JEV_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
-  typesafe: { endpoint: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' },
-  cloudflare: { endpoint: '', model: 'typesafe/jev' },
-}
-const jevReady = (): boolean => jev.endpoint !== '' && (jev.token !== '' || jev.tokenCommand !== '')
+const jevReady = (): boolean => jev.token !== '' || jev.tokenCommand !== ''
 const BALL_FALLBACK = `${'dungeons'}:crystal-ball`
 const CALIBRATION_FILE = '.dungeons/calibration.jsonl'
 
@@ -276,10 +273,10 @@ async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec
         },
       },
     }
-    const body = JSON.stringify(jev.api === 'cloudflare' ? { model: jev.model, input: { state, questions } } : { model: jev.model, state, questions })
+    const body = JSON.stringify({ model: jev.model, state, questions })
     let res
     try {
-      res = await $.http.fetch(jev.endpoint, {
+      res = await $.http.fetch(JEV_ENDPOINT, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body,
@@ -450,14 +447,10 @@ function upsertSkill(skills: SkillRecord[], name: string, patch: Partial<SkillRe
 
 export const register: Register = (on, options) => {
   const opt = (k: string): string => (typeof options[k] === 'string' ? (options[k] as string).trim() : '')
-  const api = opt('jev_api') === 'cloudflare' ? 'cloudflare' : 'typesafe'
-  const defaults = JEV_DEFAULTS[api] ?? { endpoint: '', model: '' }
   jev = {
-    api,
-    endpoint: opt('jev_endpoint') || defaults.endpoint,
     token: opt('jev_token'),
     tokenCommand: opt('jev_token_command'),
-    model: opt('jev_model') || defaults.model,
+    model: opt('jev_model') || 'jev-latest',
   }
   jevTokenCache = ''
   // --- Session ------------------------------------------------------------
@@ -1216,7 +1209,7 @@ export const register: Register = (on, options) => {
         ? [`Enchantments on the Fighter's blade: ${c.enchantments.map(x => `${x.id} “${x.text}”${x.rooms.length ? ` (${x.rooms.join(', ')})` : ''}`).join('; ')}`]
         : []),
       `Oracle: ${c.oracleVisits} of ${ORACLE_VISITS} visits left`,
-      `Crystal ball: ${jevReady() ? `Jev is set up (${jev.api === 'cloudflare' ? 'through Cloudflare' : 'TypeSafe direct'}, token from ${jev.token ? 'the plugin\'s options' : 'the token command'})` : !jev.endpoint ? 'Cloudflare is chosen for Jev but there\'s no endpoint, so the fallback seer (dungeons:crystal-ball) reads' : 'the fallback seer (dungeons:crystal-ball) reads; Jev isn\'t set up'}`,
+      `Crystal ball: ${jevReady() ? `Jev is set up (key from ${jev.token ? 'the plugin\'s options' : 'the token command'})` : 'the fallback seer (dungeons:crystal-ball) reads; Jev isn\'t set up'}`,
       `Milestone: ${c.milestone === 'side' ? 'side quest' : c.milestone || '(not linked yet: link it at the tavern door)'}`,
       `Party level ${lvl.level} (${lvl.title}), ${prog.xp} XP · quests up to DC ${lvl.maxDc}${c.questDc ? ` · this quest DC ${c.questDc}` : ''}`,
       ...(c.failedLoadouts.length > 0
