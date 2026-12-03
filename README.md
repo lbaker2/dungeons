@@ -1,0 +1,102 @@
+# Dungeons & Deployments
+
+Run agentic software work as a D&D campaign. You're the player. The plugin gives you a party of class agents, buffs that are just skills, review lenses as saving throws, a Dungeon Master flow from the tavern to the merge, and a **dungeon table** pane where every decision's odds and dice rolls show up live, with a ledger that keeps itself.
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install dungeons --marketplace lbaker2/dungeons
+```
+
+From a shell:
+
+```
+claude plugin install dungeons --marketplace lbaker2/dungeons
+```
+
+Answer `y` to add the marketplace, then pick a scope (user is first). In the desktop app, where `/plugin` doesn't run: click + next to the prompt box, then Plugins, Add marketplace with `lbaker2/dungeons`, then Add plugin.
+
+This repository is private: it installs only for people who can read it on GitHub and whose machine already has a git credential for github.com (an SSH key, or `gh auth login` then `gh auth setup-git`).
+
+## What's inside
+
+| Part | What it is |
+|---|---|
+| **The dungeon table** (pane) | Quest, stage track, the d20 tumbling and settling on each roll, the odds before the roll, paths ahead with their odds, the party and its buff slots, fog tiles, save point, and recent rolls. Open it with `/dungeon-table`; it also opens on the first roll. |
+| **Levels** (pane tabs) | The party's level and XP bar, a level-up banner, the **Party** tab with every character's player sheet (stat block, abilities, buff slots at this level, gear, and their record of turns, rolls and quests), and the **Vault** tab with the level ladder, every skill's record (attuned ★, proving ◆, flagged ⚠), loadouts that failed the current quest, and recent quests. Kept per project across sessions. |
+| **The ledger** (pane tab + file) | Every agent turn, report, roll, stage change, buff grant, fog flip, commit and retreat, grouped by round (one round per prompt you send). Written to `.dungeons/ledger.md` in the project as well. You never maintain it. |
+| **Tools for the model** | `roll_check` rolls a d20 against a DC with modifiers and returns the outcome and what to do next. `scry_paths` shows the odds of two to four paths without rolling. `campaign_update` records quest, quest DC, stage, party, buffs, fog, save points and retreats. `quest_result` closes an attempt as a victory or a defeat and pays the XP. `round_table`, `forge`, `found_loot` and `identify` record the Round Table, reforges and outside skills. |
+| **Class agents** | `dungeons:rogue` (spikes, in a throwaway worktree), `dungeons:wizard` (plans and odds), `dungeons:fighter` (builds and commits), `dungeons:cleric` (tests and repair), `dungeons:paladin` (review lenses), `dungeons:ranger` (research and tracing), `dungeons:bard` (handoffs and PRs), `dungeons:boss` (adversarial review), `dungeons:oracle` (an advisor of few words, three visits per quest), `dungeons:hermit` (answers only with questions), `dungeons:dungeon-master` (runs it all). |
+| **Stage skills** | `/dungeons:campaign` runs the whole flow. Each stage also works alone: `tavern`, `muster`, `scout`, `crawl`, `saves`, `boss-fight`, `town`, `retreat`. |
+| **Lenses** | `lens-warding` (security) and `lens-law` (conventions) are always equipped by the Paladin; `lens-clarity` (accessibility) is granted on front-end terrain. Add your own lens skills the same way. |
+| **Rules** | `dice` holds the DC table, modifiers, advantage and outcomes. `levels` holds the ladder, XP and attunement. `forge-buff` helps you write a new buff skill; `round-table`, `reforge` and `identify` run the ritual, the forge and found loot. |
+
+## Playing
+
+Start a quest:
+
+```
+/dungeons:campaign add Stripe billing to the team plan
+```
+
+or run a whole session as the DM:
+
+```
+claude --agent dungeons:dungeon-master
+```
+
+The DM questions you in the tavern, musters a party and grants buffs, scouts and lays out paths with odds for you to choose (or invent your own), crawls room by room with a roll before each room and a commit after it, runs the saving throws and the boss fight, and returns to town with a PR. A bad roll sends the party back to the last save point; a natural 1 flips a fog tile and sends you back to the tavern.
+
+## Leveling up
+
+The party starts at level 1 and earns its way to harder dungeons.
+
+| Level | XP | Quests up to | Unlocks |
+|---|---|---|---|
+| 1 Novice | 0 | DC 10 | Fighter, Cleric, Bard, Wizard |
+| 2 Adept | 100 | DC 12 | Rogue, the Hermit |
+| 3 Veteran | 300 | DC 15 | Ranger, the Paladin's extra lenses |
+| 4 Champion | 600 | DC 18 | The Oracle, parallel Fighters |
+| 5 Legend | 1000 | DC 30 | Legendary quests |
+
+- **XP**: a victory pays DC × 5, +10 per blocker caught before the merge, +25 if merged. A defeat pays 25 + DC × 2, but only with a retro that says what was learned. Lucky rolls pay nothing, so there's never a reason to shade a DC.
+- **Too big**: the tavern rates every quest. One above the party's cap is split into smaller quests before anything starts.
+- **Buff slots** grow by one per level, up to each class's cap.
+- **Attunement**: a skill equipped on three won quests (and winning twice as often as it loses) becomes attuned and is preferred for hard rooms. One that keeps losing is flagged for a rework.
+- **Failing forward**: after a defeat the party goes back to the crossroads and must equip a different loadout than any that already failed.
+
+## The Round Table, the Forge and found loot
+
+- **The Round Table** sits after every quest, won or lost. Each member who took part says one thing (the Fighter on what misled the build, the Cleric on what broke, the Paladin on what the lenses caught late, the Boss on the finding that hurt, the Hermit with one question), the Bard turns it into proposed skill changes, and you decide. After a failed attempt the table is the retro. The last table shows in the Vault and every line lands in the ledger.
+- **The Forge** applies approved changes to a skill's `SKILL.md` and marks it as tempering. Its next won quest earns the next rank: Common, +1, +2, +3, and Legendary at +3 and attuned. A reforge gives a flagged skill a fresh start.
+- **Found loot** is any skill from outside the party: vendored from GitHub, Vercel, another repo or a marketplace. It arrives **unidentified** and can't be equipped until the Paladin reads every file through the Lens of Warding (`/dungeons:identify`) and calls it identified or **cursed**. The plugin fingerprints identified loot; if the file changes, it's unidentified again at the next muster. Skills from your organization's marketplace come from the **guild** and arrive identified.
+
+## The Oracle
+
+The Oracle lives apart from the party and speaks in a sentence or two. Each quest gets three visits; the table shows how many are left and the last prophecy, and a fourth visitor is turned away. A visit grants one boon: **Advantage** on a path, a **Revelation** about one fog tile, or a one-line **Answer**. The DM offers a visit when two paths have close odds, after an unexplained retreat, or before anything irreversible. The Oracle unlocks at level 4 and runs on `opus` by default; set `model:` in `agents/oracle.md` to your strongest model.
+
+## The Hermit
+
+The Hermit (level 2 and up) is the Socratic method with a long beard: it answers only with questions, three at most, and never hints at what it thinks. The DM visits it in the tavern to draw out hidden assumptions, and before the crawl for **the Hermit's trial**, where you explain the chosen path in your own words. Whatever you can't answer cleanly becomes a fog tile, and rooms resting on it roll with disadvantage until it's scouted. Its latest questions show on the table.
+
+## Buffs
+
+A buff is any skill, granted by name for one dungeon and limited by the class's slots, which grow with the party's level. Keep buffs where they fit:
+
+- **Repo**: `.claude/skills/<name>/SKILL.md`, committed, for knowledge about that codebase.
+- **User**: `~/.claude/skills/<name>/SKILL.md`, for your own techniques in every project.
+- **Organization**: in a plugin from your organization's marketplace, shared across teams.
+
+A buff the party keeps needing can be written into a class's base sheet: add it to the `skills:` list in that agent's file.
+
+## Tuning
+
+- **The boss** runs on `sonnet` so it isn't the same model as the party. Change `model:` in `agents/boss.md` to whatever differs from your main model, or point the boss-fight stage at an outside reviewer.
+- **Levels, XP and buff slots** live in `hooks/levels.ts`; the player sheets in `hooks/classes.ts`.
+- **The ledger file** is `.dungeons/ledger.md`. Commit it as the quest's story, or add `.dungeons/` to `.gitignore`.
+
+## Requirements
+
+The dungeon table and ledger are a Claude Code mod (a hooks module), so they need a Claude Code build with mods. The agents and skills work anywhere plugins do.

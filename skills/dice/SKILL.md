@@ -1,0 +1,55 @@
+---
+name: dice
+description: The dice rules for a Dungeons & Deployments campaign. The difficulty table, the modifiers that count as evidence, advantage and disadvantage, and what each outcome means. Load before calling roll_check or scry_paths.
+---
+
+# The dice
+
+The odds come from evidence, not luck. Every risky decision gets a Difficulty Class (DC) and modifiers, and is rolled with `roll_check` (the `mcp__dungeons__roll_check` tool) **before** the party acts. The player watches the roll on the dungeon table and it lands in the ledger.
+
+## Difficulty Class
+
+| DC | Difficulty | Example room |
+|---|---|---|
+| 5 | Trivial | Rename a field, fix copy |
+| 10 | Routine | An endpoint that follows an existing pattern |
+| 15 | Hard | A new third-party integration |
+| 20 | Very hard | A live data migration across services |
+| 25 | Legendary | Rewriting a core system with no downtime |
+
+Raise the DC one step for a wide blast radius (many services, shared data, money, auth, tenancy).
+
+## Modifiers (evidence)
+
+Each modifier needs a short label the player can read. Typical values:
+
+- +2 tests already cover this area
+- +2 a similar change shipped before
+- +2 the party carries a buff for this terrain
+- +1 a Wizard wrote the spec for this room
+- +1 a Bard's handoff note (first roll only)
+- −2 no rollback path
+- −3 touches many services
+- −2 an unfamiliar library or API
+
+## Advantage and disadvantage
+
+- **Advantage**: a Rogue or Ranger scouted this room, or the Oracle granted it. Roll two dice, keep the higher.
+- **Disadvantage**: an assumption this room depends on is still a hidden fog tile. Roll two, keep the lower.
+- Both at once cancel out.
+
+## Outcomes
+
+| Roll | Outcome | What the party does |
+|---|---|---|
+| Natural 20 | Critical success | Clear the room and look for a room to skip. |
+| Total ≥ DC | Success | Clear the room, commit (save point), move on. |
+| Miss by 1–4 | Success at a cost | Proceed, but add a side quest or an extra saving throw, and say which. |
+| Miss by 5+ | Retreat | Fall back to the last save point and pick another path. |
+| Natural 1 | A fog tile flips | An assumption was wrong. Name it, mark it wrong, go back to the tavern. |
+
+## Rules of the table
+
+- Roll before acting, never after, and never re-roll a result you don't like.
+- Don't shade DCs or invent modifiers to make a plan look better. Honest dice are the point.
+- Use `scry_paths` to show the odds of several paths without rolling, when the player has a choice to make.

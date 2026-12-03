@@ -1,0 +1,14 @@
+{
+  "name": "dungeons",
+  "displayName": "Dungeons & Deployments",
+  "version": "0.1.0",
+  "description": "Run agentic software work as a D&D campaign: a party of class agents, buffs as skills, review lenses as saving throws, and a dice table pane that shows the odds of every decision.",
+  "keywords": [
+    "agents",
+    "orchestration",
+    "risk",
+    "dice"
+  ],
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

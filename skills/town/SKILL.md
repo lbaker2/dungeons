@@ -1,0 +1,20 @@
+---
+name: town
+description: The end of a Dungeons & Deployments quest. The Bard tells the tale in the PR, side quests become tickets, buffs expire, and the party levels up with what it learned. Use after the boss is beaten.
+---
+
+# Return to town
+
+1. Call `campaign_update` with `stage: "town"`.
+2. Dispatch **dungeons:bard** to write the PR description from the diff and the ledger (`.dungeons/ledger.md`): what changed, why this path, how it was tested, what's deferred.
+3. List the side quests (should-fix items past their rounds, nits, costs from "success at a cost" rolls) and offer to file them as tickets.
+4. Open the PR and add it to the merge queue only with the player's go-ahead.
+5. **Claim the XP** with `quest_result` `outcome: "victory"`, the number of `blockersCaught` by the saves and the boss, and `merged`. Buffs expire and equipped skills are credited on their own. If the party leveled up, tell the player what unlocked, and name any skill that became attuned.
+6. **Hold the Round Table** (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides, and approved changes go to the forge (dungeons:reforge).
+7. **Keep what you learned.** Beyond skill changes, ask the player, in one question, which of these to keep:
+   - Lessons from the quest written into a skill, prompt or conventions file.
+   - The boss's findings turned into a standing saving throw (a new lens), so that class of bug is checked every time.
+   - An attuned buff the party needs on nearly every quest written into that class's base sheet (its agent file's `skills`), so it stops taking a slot.
+   - **Calibration**: compare the odds shown with what happened, from the ledger, and adjust the DC table if the dice were consistently off.
+
+The quest is complete when the PR is merged or handed to the player.

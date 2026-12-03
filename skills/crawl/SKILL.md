@@ -1,0 +1,18 @@
+---
+name: crawl
+description: The build stage of a Dungeons & Deployments campaign. The Fighter clears the spec room by room, rolling before each room and committing after it as a save point, with the Cleric on call. Use once a path and spec exist.
+---
+
+# The crawl
+
+1. Call `campaign_update` with `stage: "crawl"`.
+2. Dispatch **dungeons:fighter** with the spec, its buffs and the rooms to clear. Independent rooms can go to parallel Fighters.
+3. Each room: the Fighter rolls with `roll_check`, follows the outcome, builds, tests and commits. The commit is the save point; the ledger records it on its own.
+4. When the build breaks or tests go red, dispatch **dungeons:cleric** (capped at three attempts per wound).
+5. Handle outcomes as the dice say:
+   - **Success at a cost**: note the side quest and carry on.
+   - **Retreat or a natural 1**: go to dungeons:retreat.
+   - **Critical success**: ask the player whether to skip the room the shortcut makes unnecessary.
+6. Between rooms, show the player progress in a line: rooms cleared of total, last roll, anything surprising.
+
+**Leave when** every room in the spec is cleared and the suite is green. Then the saving throws (dungeons:saves).
