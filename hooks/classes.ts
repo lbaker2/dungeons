@@ -167,6 +167,20 @@ export const SHEETS: Sheet[] = [
     base: [],
   },
   {
+    key: 'cartographer',
+    name: 'The Cartographer',
+    role: 'Map reader',
+    kind: 'npc',
+    stats: [8, 14, 12, 14, 14, 8],
+    abilities: [
+      { name: 'Survey', text: 'Reads Linear only as deep as the map plans.' },
+      { name: 'Sketch', text: 'Brings back a draft under 400 words, never raw results.' },
+    ],
+    signature: 'Keeps Linear’s firehose out of the main conversation.',
+    weakness: 'Draws what Linear says, even when Linear is stale.',
+    base: [],
+  },
+  {
     key: 'crystal-ball',
     name: 'The Crystal Ball',
     role: 'Blind estimator',

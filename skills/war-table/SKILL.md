@@ -12,9 +12,17 @@ Before any quest, the party gathers around a map of the whole campaign. The map 
 
 The map is read with Linear's tools (a Linear MCP server or connector). If none are available in this session, stop and tell the player how to connect one, from the plugin's README: in Claude Code, `claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly`, then `/mcp` to sign in. Don't draw a map from memory or guesswork.
 
+## Read only as deep as you plan
+
+The map has one arc in full, one in foresight and the rest in fog, so read Linear the same way. A whole initiative, every project's issues and comments included, is far more text than the map needs, and pulling it all into the conversation can make the session slow, then fail.
+
+- **Send the Cartographer.** Dispatch **dungeons:cartographer** to read Linear and come back with a draft of the map, so the raw Linear results stay in its context and only the draft reaches yours. Brief it with the initiative and the reading limits below, and ask for under 400 words: the outcome, each arc's name, status and target date, and for the current and next arcs their description in two lines and their milestones (name, target date, one line each).
+- **Reading limits.** The initiative and its list of projects. For the **current** arc: the project and its milestones. For the **next** arc: the project's milestones only. For **fog** arcs: the name from the project list, nothing else. **Never list issues** at the war table: issues are quests, and they're read one at a time in the tavern. No comments, no documents, no updates. When a list tool has a limit, set it; when it pages, stop at the first page unless the arc you need is missing.
+- **If you read Linear yourself** (no Cartographer available), keep to the same limits, one call at a time.
+
 ## Session zero: draw the map
 
-1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. Read it with the Linear tools. The initiative is the **campaign**.
+1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. The initiative is the **campaign**. Read it within the limits above, through the Cartographer.
 2. **State the outcome.** Write it as a win condition, "You'll know you've won when…", from the initiative's description. Confirm it with the player.
 3. **Lay out the arcs.** Each project in the initiative is an **arc**, in the order the team plans them (target dates, then the order Linear lists them).
    - Completed projects are **done**.
@@ -40,7 +48,7 @@ In town, after the quest's XP is claimed, check the milestone it moved. When its
 
 When the last milestone of the current arc falls, or the villain turns out to be different from what you thought, come back here:
 
-1. Read the initiative from Linear again.
+1. Read the initiative from Linear again, within the same limits: the project list, then the new current arc in full and the new next arc's milestones.
 2. The current arc becomes **done**, the next arc becomes **current**, and the first fog arc comes into **foresight**.
 3. Rate the new current arc's routes, give its milestones checks, and sketch the new next arc.
 4. Record the whole map with `map_update`. Milestones already reached stay reached.
