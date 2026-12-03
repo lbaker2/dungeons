@@ -1,5 +1,6 @@
 {
   "name": "dungeons",
+  "description": "Holds the Dungeons & Deployments plugin, which runs agentic software work as a D&D campaign.",
   "owner": { "name": "lbaker2" },
   "plugins": [{ "name": "dungeons", "source": "./" }]
 }

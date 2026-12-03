@@ -3,6 +3,11 @@
   "displayName": "Dungeons & Deployments",
   "version": "0.1.0",
   "description": "Run agentic software work as a D&D campaign: a party of class agents, buffs as skills, review lenses as saving throws, and a dice table pane that shows the odds of every decision.",
+  "author": {
+    "name": "lbaker2",
+    "url": "https://github.com/lbaker2"
+  },
+  "repository": "https://github.com/lbaker2/dungeons",
   "keywords": [
     "agents",
     "orchestration",
