@@ -210,7 +210,7 @@ The Hermit (level 2 and up) is the Socratic method with a long beard: it answers
 
 ## The Court
 
-When people review the PR the party opened, the quest goes to the Court. The DM sorts each review comment like the boss's loot (blocker, should-fix, nit, question, or disagree, which goes to you), the Fighter fixes with one commit per comment, and the Bard drafts one short reply per thread from the fix and the ledger: what changed and the commit, why it didn't change, or the answer. You approve every reply before it's posted under your name.
+When people review the PR the party opened, the quest goes to the Court. The DM sorts each review comment like the boss's loot (blocker, should-fix, nit, question, or disagree, which goes to you), the Fighter fixes with one commit per comment, and the Bard drafts one short reply per thread from the fix and the ledger: what changed and the commit, why it didn't change, or the answer. You approve every reply before it's posted under your name. The Court musters with the quest's own buffs and enchantments, held in the armory from town until the PR merges, so the fix rounds roll with the loadout that built the work.
 
 ## The Herald
 

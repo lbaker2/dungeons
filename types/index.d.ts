@@ -23,6 +23,9 @@ export type Campaign = {
   pendingRetreat: boolean
   // The boss rolls once per fight: set when it has, cleared when the party enters the boss stage again.
   bossRolled?: boolean
+  // The won quest's buffs and enchantments, held in the armory until the PR merges:
+  // the Court re-musters with them for its fix rounds.
+  armory?: { party: Member[]; enchantments: Enchantment[] } | null
   // build: the crawl builds the rooms. plan: the crawl writes and files a plan; its tickets are built in later quests.
   questKind: QuestKind
   oracleVisits: number

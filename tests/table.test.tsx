@@ -928,3 +928,26 @@ test('the Court follows town on the stage track', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /^\[Court\]$/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('the Court re-musters with the won quest\'s buffs and enchantments, until the PR merges', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const update = (args: Record<string, unknown>) => $.tool.call({ tool: 'mcp__dungeons__campaign_update', ...args } as never).then(r => String(r.result))
+  await update({ quest: 'Stripe billing', questDc: 10, party: [{ class: 'Fighter', buffs: ['stripe-billing'] }, { class: 'Cleric' }] })
+  await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'No new dependencies' } as never)
+
+  await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'victory', merged: false } as never)
+  expect(await update({})).toMatch(/Party: Fighter, Cleric/)
+
+  await update({ stage: 'court' })
+  expect(await update({})).toMatch(/Party: Fighter \[stripe-billing\], Cleric[\s\S]*e1 “No new dependencies”/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /re-mustered for the Court: Fighter \(stripe-billing\)/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /enchantments again at the Court: No new dependencies/ })).toBeTruthy()
+
+  await update({ merged: true })
+  expect(await update({})).not.toMatch(/stripe-billing/)
+  expect(await ui.find({ type: 'Text', text: /the Court rises/ })).toBeTruthy()
+  await ui.unmount()
+})

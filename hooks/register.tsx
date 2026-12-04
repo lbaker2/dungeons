@@ -1143,6 +1143,10 @@ export const register: Register = (on, options) => {
             enum: ['build', 'plan'],
             description: 'build (the default): the crawl builds the rooms. plan: the deliverable is a plan, such as drafted and filed tickets; the rooms are planning steps, and each ticket gets its own quest, muster and ready check when it\'s built.',
           },
+          merged: {
+            type: 'boolean',
+            description: 'The PR this quest opened has merged: the Court is over, and the buffs and enchantments held for it expire.',
+          },
           ruling: {
             type: 'string',
             description: 'The player\'s ruling where the rules or the dice conflict with the evidence, in their words with their reason, such as "the boss confirmed every finding fixed, so we go to town". Recorded in the ledger as a ruling, not a note.',
@@ -1401,6 +1405,9 @@ export const register: Register = (on, options) => {
       c.retreats = 0
       c.pendingRetreat = false
       c.bossRolled = false
+      // The last quest's Court is over: its buffs go back to the armory's shelves.
+      if (before.stage === 'court') c.party = c.party.map(m => ({ ...m, buffs: [] }))
+      c.armory = null
       c.questKind = 'build'
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
@@ -1436,6 +1443,13 @@ export const register: Register = (on, options) => {
         c.pendingRetreat = false
       }
     }
+    // The PR merged: the Court is over, and the armory's loadout expires.
+    if (a.merged === true && (c.armory || c.stage === 'court')) {
+      c.armory = null
+      c.party = c.party.map(m => ({ ...m, buffs: [] }))
+      c.enchantments = []
+      notes.push('saw the PR merge: the Court rises, and the buffs and enchantments expire')
+    }
     const ruling = str(a.ruling, 300)
     if (ruling) notes.push(`⚖ the player ruled: ${ruling}`)
     const win = str(a.winCondition, 240)
@@ -1449,6 +1463,19 @@ export const register: Register = (on, options) => {
       notes.push(`moved the party to **${stage.name}**`)
       // A new boss fight gets its one roll.
       if (stage.id === 'boss') c.bossRolled = false
+      // The Court musters again: the won quest's buffs and enchantments come back
+      // for the fix rounds, unless the party has been mustered since.
+      if (stage.id === 'court' && c.armory && !Array.isArray(a.party)) {
+        const held = c.armory
+        if (held.party.some(m => m.buffs.length)) {
+          c.party = held.party.map(m => ({ ...m, buffs: [...m.buffs] }))
+          notes.push(`re-mustered for the Court: ${held.party.filter(m => m.buffs.length).map(m => `${m.cls} (${m.buffs.join(', ')})`).join(', ')}`)
+        }
+        if (held.enchantments.length) {
+          c.enchantments = held.enchantments.map(x => ({ ...x, rooms: [] }))
+          notes.push(`the blade carries its enchantments again at the Court: ${held.enchantments.map(x => x.text).join('; ')}`)
+        }
+      }
       if (stage.id === 'crawl' && !(c.readiness?.ready ?? false)) {
         warnings.push('The party is in the crawl without a passed ready check. The Fighter can\'t be dispatched until the Wizard records the rooms (plan_rooms) and the Fighter passes the ready check, or the player waves it through.')
       }
@@ -1649,6 +1676,8 @@ export const register: Register = (on, options) => {
             party: cur.party.map(m => ({ ...m, buffs: [] })),
             // Enchantments end with the quest; a defeat keeps them for the next attempt.
             enchantments: won ? [] : cur.enchantments,
+            // A won quest's loadout waits in the armory for the Court, until the PR merges.
+            armory: won && !merged ? { party: cur.party.map(m => ({ ...m, buffs: [...m.buffs] })), enchantments: [...cur.enchantments] } : null,
             failedLoadouts: won ? cur.failedLoadouts : [...cur.failedLoadouts, loadout],
           }
         : cur,

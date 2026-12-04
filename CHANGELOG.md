@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.4.4 (2026-12-04)
+
+**Fixed**
+- **The Court musters.** A won quest's buffs expired in town, so the Court's fix rounds rolled without them. Now, when the PR isn't merged yet, the quest's buffs and enchantments are held in the armory and come back when the party enters the Court. `campaign_update` `merged: true` ends the Court and lets them expire; a new quest clears the armory.
+
 ## 0.4.3 (2026-12-04)
 
 **Changed**

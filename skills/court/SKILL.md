@@ -8,7 +8,7 @@ argument-hint: "[the PR]"
 
 The tale is told; now the lords of the realm judge it. The Court is review by people on the PR the party opened in town. Each class keeps to its own work: the DM sorts, the Fighter fixes, the Bard answers, and the player speaks for the party.
 
-1. Call `campaign_update` with `stage: "court"`.
+1. Call `campaign_update` with `stage: "court"`. The Court musters again on its own: the won quest's buffs and enchantments come back from the armory for the fix rounds, so the Fighter and Cleric roll with the same loadout that built the work. If the comments need a buff the quest didn't carry, grant it with `campaign_update` `party`, within the slot limits.
 2. **Read the court.** Fetch the PR's review comments and reviews (`gh api repos/{owner}/{repo}/pulls/{n}/comments` and `.../reviews`). Skip threads already resolved and comments already answered.
 3. **Sort each comment** like loot from the boss:
    - **blocker**: must change before merge.
@@ -28,4 +28,4 @@ The tale is told; now the lords of the realm judge it. The Court is review by pe
 6. **The player approves.** Show the replies together, each with the thread it answers. Post only the ones the player says yes to, as they are or as they changed them, under their name: `gh api repos/{owner}/{repo}/pulls/{n}/comments/{id}/replies -f body=...`. Resolve a thread only if the player says to.
 7. **Push** the fixes with the player's go-ahead, and say which comments they answer.
 
-When every blocker is answered and the reviewers approve, the PR is merged, or handed to the player to merge. A comment that needs a decision from someone other than the reviewer goes to the Herald (dungeons:herald).
+When every blocker is answered and the reviewers approve, the PR is merged, or handed to the player to merge. Once it merges, call `campaign_update` with `merged: true`: the buffs and enchantments held for the Court expire. A comment that needs a decision from someone other than the reviewer goes to the Herald (dungeons:herald).
