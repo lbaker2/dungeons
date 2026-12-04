@@ -32,7 +32,7 @@ import type {
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
-import { renderMapHtml } from './map-html'
+import { renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
   LEVELS,
@@ -456,6 +456,8 @@ async function persist($: EngineInterface): Promise<void> {
 
 // The illustrated map, redrawn whenever the campaign is saved.
 const MAP_FILE = '.dungeons/map.html'
+const MAP_DATA_FILE = '.dungeons/map.json'
+const MAP_SHARE_FILE = '.dungeons/map-share.html'
 async function writeMapFile($: EngineInterface): Promise<void> {
   const map = await read($, campaignMap)
   if (map === null) return
@@ -477,16 +479,20 @@ async function writeMapFile($: EngineInterface): Promise<void> {
       })),
     })),
   }
-  const html = renderMapHtml({
+  const data = {
     map: withBoosts,
     quest: c && c.quest && !c.completed ? { name: c.quest, dc: c.questDc, milestone: c.milestone, stage: c.stage } : null,
-    history: prog.history,
+    history: prog.history.map(q => ({ ...q, loadout: [], retro: '' })),
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
     updated: await $.clock.now(),
-  })
+  }
   try {
-    await $.fs.write(MAP_FILE, html)
+    await $.fs.write(MAP_FILE, renderMapHtml(data))
+    // For sharing as a Claude artifact (dungeons:share-map): the campaign as
+    // data, and the page that reads it from the artifact's database.
+    await $.fs.write(MAP_DATA_FILE, JSON.stringify(data))
+    await $.fs.write(MAP_SHARE_FILE, renderSharedMapPage(map.campaign))
   } catch {
     // The map in the pane still works.
   }

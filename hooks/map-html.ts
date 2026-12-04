@@ -14,11 +14,30 @@ export type MapPageData = {
   updated: number
 }
 
+const jsonForScript = (v: unknown): string =>
+  JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+
+// The local map: a whole document with the campaign baked in.
 export const renderMapHtml = (data: MapPageData): string =>
-  TEMPLATE.replace('__TITLE__', escapeHtml(data.map.campaign)).replace(
-    '__DATA__',
-    JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'),
+  TEMPLATE.replace('__TITLE__', `${escapeHtml(data.map.campaign)} · Campaign map`).replace('__DATA__', jsonForScript(data))
+
+// The shared map: the page source for a Claude artifact, which adds its own
+// document skeleton. It carries no campaign: it reads the artifact's database
+// (campaign/state) and redraws when the DM pushes a new state.
+export const renderSharedMapPage = (campaign: string): string => {
+  const head = (TEMPLATE.split('<head>')[1] ?? '').split('</head>')[0] ?? ''
+  const body = (TEMPLATE.split('<body>')[1] ?? '').split('</body>')[0] ?? ''
+  return (
+    head
+      .replace(/<meta charset[^>]*>\n/, '')
+      .replace(/<meta name="viewport"[^>]*>\n/, '')
+      .replace('__TITLE__', `${escapeHtml(campaign)} map`) + body.replace('__DATA__', 'null')
   )
+}
+
+// The database document the shared map reads, and the rules it publishes with.
+export const SHARED_DOC = 'campaign/state'
+export const SHARED_CAPABILITIES = { db: { rules: [{ path: '', read: 'view', write: 'admin' }] } }
 
 const escapeHtml = (s: string): string =>
   s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
@@ -28,11 +47,12 @@ const TEMPLATE = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__ · Campaign map</title>
+<title>__TITLE__</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Barlow+Condensed:wght@400;500;600&display=swap">
 <style>
   :root {
+    color-scheme: dark;
     --night: #12161b; --slate: #1d242c; --mist: #c9d2d8; --bone: #e9e4d8; --dim: #8a949c;
     --gold: #e8c46a; --blood: #c0584a; --pine: #24332c;
     --title: 'Cinzel', 'Trajan Pro', Georgia, serif;
@@ -49,6 +69,8 @@ const TEMPLATE = String.raw`<!doctype html>
     mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); }
   #plane svg { width: 100%; height: 100%; display: block; }
   #clouds, #overlay { position: fixed; inset: 0; pointer-events: none; }
+  #waiting { position: fixed; inset: 0; display: grid; place-items: center; font: 600 15px var(--ui); letter-spacing: .25em;
+    text-transform: uppercase; color: var(--mist); background: var(--night); z-index: 5; padding: 24px; text-align: center; }
   #scrim { position: fixed; inset: 0; pointer-events: none;
     background: linear-gradient(180deg, rgba(8,10,13,.85) 0, rgba(8,10,13,0) 190px), linear-gradient(0deg, rgba(8,10,13,.8) 0, rgba(8,10,13,0) 120px); }
   .cloud { position: absolute; border-radius: 50%; filter: blur(28px); opacity: .5;
@@ -135,12 +157,14 @@ const TEMPLATE = String.raw`<!doctype html>
 <div id="compass"></div>
 <header><h1 id="title"></h1><p id="outcome"></p></header>
 <aside id="panel" aria-live="polite"></aside>
+<div id="waiting">Unrolling the map…</div>
 <button id="home" type="button">◉ Where we are</button>
 <footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a location</span><span id="lvl"></span><span id="upd"></span></footer>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 (function () {
-  var D = JSON.parse(document.getElementById('data').textContent);
+  var EMBEDDED = JSON.parse(document.getElementById('data').textContent);
+  function start(D) {
   var M = D.map, W = 2400, H = 1400;
   var NS = 'http://www.w3.org/2000/svg';
   var store = { get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
@@ -346,9 +370,31 @@ const TEMPLATE = String.raw`<!doctype html>
   var savedSel = store.get('dnd-map-sel'), sel = savedSel === null ? -1 : Number(savedSel);
   select(stops[sel] && stops[sel].ms ? sel : frontier ? stops.indexOf(frontier) : stops.findIndex(function (s) { return !!s.ms; }));
   requestAnimationFrame(frame);
+  }
 
-  // The plugin redraws this file as the campaign moves; look again now and then.
-  setTimeout(function () { location.reload(); }, 20000);
+  var waiting = document.getElementById('waiting');
+  if (EMBEDDED) {
+    waiting.hidden = true;
+    start(EMBEDDED);
+    // The plugin redraws this file as the campaign moves; look again now and then.
+    setTimeout(function () { location.reload(); }, 20000);
+    return;
+  }
+  // Shared: the campaign lives in the artifact's database. Draw the first state,
+  // and redraw (keeping the camera) whenever the DM pushes a newer one.
+  var timer = setTimeout(function () { waiting.textContent = 'The map can’t reach its campaign right now. Open it in Claude to see it live.'; }, 10000);
+  var seen = null;
+  if (typeof claude === 'undefined' || !claude.use) { waiting.textContent = 'Open this map in Claude to see the campaign.'; return; }
+  claude.use('db').then(function (db) {
+    if (!db) { clearTimeout(timer); waiting.textContent = 'Sign in to Claude to see this campaign.'; return; }
+    db.doc('campaign/state').onSnapshot(function (snap) {
+      clearTimeout(timer);
+      if (!snap.exists) { waiting.textContent = 'No campaign has been shared here yet.'; return; }
+      var d = snap.data();
+      if (seen === null) { seen = d.updated; waiting.hidden = true; start(d); }
+      else if (d.updated !== seen) location.reload();
+    }, function () { clearTimeout(timer); waiting.textContent = 'The campaign couldn’t be loaded. Reload to try again.'; });
+  });
 })();
 </script>
 </body>
