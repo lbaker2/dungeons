@@ -2,6 +2,14 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.4.3 (2026-12-04)
+
+**Changed**
+- **The Lens of Law treats documents as code.** Every structured file a change writes (Markdown frontmatter, YAML, JSON, TOML, manifests, CI workflows) is parsed with a real parser and read back: a file that doesn't parse is a blocker, and the lens checks what the parser actually saw (unquoted colons, `yes` read as true, `1.10` read as 1.1, duplicate keys) against the keys and types its reader expects.
+
+**Fixed**
+- The Cartographer agent's frontmatter didn't parse as YAML (an unquoted `: ` in its description). The new lens caught it on its first run; Claude Code's own loader had been forgiving it.
+
 ## 0.4.2 (2026-12-04)
 
 **Fixed**

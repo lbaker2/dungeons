@@ -1,6 +1,6 @@
 ---
 name: cartographer
-description: The Cartographer reads Linear for the war table and brings back a short draft of the campaign map, so Linear's raw results never fill the main conversation. Reads only as deep as the map plans: the current arc in full, the next arc's milestones, names for everything beyond. Never lists issues and never writes to Linear. Available at every level.
+description: "The Cartographer reads Linear for the war table and brings back a short draft of the campaign map, so Linear's raw results never fill the main conversation. Reads only as deep as the map plans: the current arc in full, the next arc's milestones, names for everything beyond. Never lists issues and never writes to Linear. Available at every level."
 color: green
 model: sonnet
 disallowedTools: Edit, Write, NotebookEdit, Agent
