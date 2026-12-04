@@ -655,3 +655,53 @@ test('a plan quest’s ready check judges writing and filing, not the slots its 
   expect(String(check.result)).toMatch(/Ready check passed/)
   expect(String(check.result)).toMatch(/A plan quest/)
 })
+
+test('evidence tied to a skill counts only while the party carries it, and its record weighs in', async ($, on) => {
+  let brief = ''
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    brief = e.prompt
+    return { result: {} }
+  })
+  const records = [{ name: 'stripe-billing', quests: 4, wins: 4, fails: 0 }, { name: 'old-mailer', quests: 4, wins: 1, fails: 3 }]
+  engine(on, { 'progress:/repo': { xp: 150, skills: records, history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Dunning', stage: 'scout', party: [{ class: 'Fighter' }, { class: 'Wizard' }] } as never)
+  await $.tool.call({
+    tool: 'mcp__dungeons__map_update',
+    campaign: 'Billing',
+    arcs: [{ id: 'a1', name: 'Money moves', status: 'current', milestones: [{ id: 'm1', name: 'Dunning', routes: [
+      { name: 'Smart retries', dc: 14, modifiers: [{ label: 'Stripe know-how', value: 2, skill: 'stripe-billing' }] },
+    ] }] }],
+  } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-map' })
+  // DC 14, nothing carried: 35%, and the map says what the skill would buy.
+  expect(await ui.find({ type: 'Text', text: /35%/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /\+2 with stripe-billing/ })).toBeTruthy()
+
+  // Carried and attuned: +2 and one more, so DC 14 needs 11 or better: 50%.
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', party: [{ class: 'Fighter', buffs: ['stripe-billing'] }, { class: 'Wizard' }] } as never)
+  expect(await ui.find({ type: 'Text', text: /50%/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /\+2 with stripe-billing/ })).toBeFalsy()
+  await ui.unmount()
+
+  // A flagged skill's evidence counts -1, and a roll says what it didn't count.
+  const roll = $.tool.call({
+    tool: 'mcp__dungeons__scry_paths',
+    paths: [
+      { name: 'Old mailer', dc: 10, modifiers: [{ label: 'Mailer skill', value: 3, skill: 'old-mailer' }] },
+      { name: 'Unequipped', dc: 10, modifiers: [{ label: 'Some skill', value: 3, skill: 'not-carried' }] },
+    ],
+  } as never)
+  const scried = String((await roll).result)
+  expect(scried).toMatch(/A\) Old mailer: DC 10, \+0/)
+  expect(scried).toMatch(/B\) Unequipped: DC 10, \+0/)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', party: [{ class: 'Fighter', buffs: ['stripe-billing', 'old-mailer'] }, { class: 'Wizard' }] } as never)
+  const again = String((await $.tool.call({ tool: 'mcp__dungeons__scry_paths', paths: [{ name: 'Old mailer', dc: 10, modifiers: [{ label: 'Mailer skill', value: 3, skill: 'old-mailer' }] }] } as never)).result)
+  expect(again).toMatch(/A\) Old mailer: DC 10, [-−]1 → 50%/)
+
+  // The Wizard is briefed with the loadout and each skill's record.
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Rate the rooms', prompt: 'Rate them.' })
+  expect(brief).toMatch(/## The party's loadout/)
+  expect(brief).toMatch(/Fighter: stripe-billing ★ attuned, old-mailer ⚠ flagged/)
+})

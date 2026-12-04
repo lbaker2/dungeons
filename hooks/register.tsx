@@ -41,7 +41,11 @@ import {
   blankRecord,
   bump,
   defeatXp,
+  effectiveMod,
+  isAttuned,
   isEquippable,
+  isFlagged,
+  type Loadout,
   isUnlocked,
   rankLabel,
   levelOf,
@@ -49,6 +53,7 @@ import {
   recordSkills,
   skillState,
   slotsFor,
+  sumMods,
   unlockLevelOf,
   victoryXp,
 } from './levels'
@@ -97,6 +102,20 @@ const SIDE_GUIDE: Partial<Record<RollFor, string>> = {
 // A blade holds three enchantments. Past that, it's a spec: take it to the tavern.
 const MAX_ENCHANTMENTS = 3
 // The classes that carry the enchantments into their turn, and what each does with them.
+// The Wizard rates with the party's real loadout in front of it.
+function loadoutBrief(c: Campaign, records: SkillRecord[]): string {
+  const mark = (name: string) => {
+    const r = records.find(x => x.name === name)
+    return r ? (isFlagged(r) ? `${name} ⚠ flagged` : isAttuned(r) ? `${name} ★ attuned` : `${name} ◆ proving`) : `${name} (new)`
+  }
+  const lines = c.party.map(m => `- ${m.cls}: ${m.buffs.length ? m.buffs.map(mark).join(', ') : 'no buffs'}`)
+  return [
+    '## The party\'s loadout',
+    'When a DC or modifier rests on one of these skills, name it in the modifier\'s skill field: the plugin counts it only while the party carries the skill, gives one more for an attuned skill, and turns a flagged skill\'s modifier into -1. Rate a skill the party lacks the same way: it shows the player what equipping it would buy.',
+    ...(lines.length ? lines : ['- Nobody has been mustered yet.']),
+  ].join('\n')
+}
+
 const ENCHANTMENT_BRIEF: Record<string, string> = {
   fighter: 'Build within them. If one turns out wrong or impossible, stop and report it rather than working around it: only the player can lift an enchantment.',
   cleric: 'Repairs stay within them too. If a fix would break one, stop and report it.',
@@ -196,8 +215,11 @@ const str = (v: unknown, max = 200) => (typeof v === 'string' ? cut(v.trim(), ma
 const modsOf = (v: unknown): Modifier[] =>
   Array.isArray(v)
     ? v
-        .filter((m): m is { label: unknown; value: unknown } => typeof m === 'object' && m !== null)
-        .map(m => ({ label: str(m.label, 80) || 'modifier', value: clampInt(m.value, -10, 10, 0) }))
+        .filter((m): m is { label: unknown; value: unknown; skill?: unknown } => typeof m === 'object' && m !== null)
+        .map(m => {
+          const skill = str(m.skill, 60)
+          return { label: str(m.label, 80) || 'modifier', value: clampInt(m.value, -10, 10, 0), ...(skill ? { skill } : {}) }
+        })
         .slice(0, 8)
     : []
 // The Hermit's questions from its report: lines that end in a question mark,
@@ -219,10 +241,16 @@ const titleCase = (s: string) => (s.toLowerCase() === 'dm' ? 'DM' : s ? s.charAt
 
 const MOD_SCHEMA = {
   type: 'array',
-  description: 'Evidence that moves the odds, each with a short label and a value from -10 to +10.',
+  description:
+    'Evidence that moves the odds, each with a short label and a value from -10 to +10. ' +
+    'When the evidence is a skill the party would carry (a buff for this terrain), name it in skill: it counts only while someone in the party carries it, one more if the skill is attuned, and -1 instead if it is flagged.',
   items: {
     type: 'object',
-    properties: { label: { type: 'string' }, value: { type: 'integer', minimum: -10, maximum: 10 } },
+    properties: {
+      label: { type: 'string' },
+      value: { type: 'integer', minimum: -10, maximum: 10 },
+      skill: { type: 'string', description: 'The skill this evidence depends on, by the name it is granted with.' },
+    },
     required: ['label', 'value'],
   },
 }
@@ -386,8 +414,38 @@ function lockMessage(cls: string, level: number, xp: number): string {
   return `${titleCase(cls)} unlocks at level ${at}${need ? ` (${need.xp} XP)` : ''}. The party is level ${level} with ${xp} XP.`
 }
 
+// What the party carries right now, with each skill's record.
+async function loadoutOf($: EngineInterface): Promise<Loadout> {
+  const c = await read($, campaign)
+  const prog = await read($, progress)
+  return { carried: new Set((c?.party ?? []).flatMap(m => m.buffs)), records: prog.skills }
+}
+
+// Odds that rest on skills move with the loadout: recalculate the planned rooms
+// and the map's rated roads from their modifiers before anything is saved or drawn.
+async function refreshOdds($: EngineInterface): Promise<void> {
+  const load = await loadoutOf($)
+  const redo = <T extends { dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }>(x: T): T => {
+    if (!x.modifiers || typeof x.dc !== 'number') return x
+    const mod = sumMods(x.modifiers, load)
+    const odds = oddsOf(x.dc, mod, x.edge ?? 'none')
+    return mod === x.mod && odds === x.odds ? x : { ...x, mod, odds }
+  }
+  const c = await read($, campaign)
+  if (c && c.rooms.some(r => r.modifiers?.some(m => m.skill))) {
+    await update($, campaign, cur => (cur ? { ...cur, rooms: cur.rooms.map(redo) } : cur))
+  }
+  const map = await read($, campaignMap)
+  if (map && map.arcs.some(a => a.milestones.some(m => m.routes.some(r => r.modifiers?.some(md => md.skill))))) {
+    await update($, campaignMap, cur =>
+      cur ? { ...cur, arcs: cur.arcs.map(a => ({ ...a, milestones: a.milestones.map(m => ({ ...m, routes: m.routes.map(redo) })) })) } : cur,
+    )
+  }
+}
+
 async function persist($: EngineInterface): Promise<void> {
   if (!cwd) return
+  await refreshOdds($)
   await $.store.set(storeKey('campaign'), await read($, campaign))
   await $.store.set(storeKey('rolls'), (await read($, rolls)).slice(-50))
   await $.store.set(storeKey('ledger'), (await read($, ledger)).slice(-500))
@@ -404,8 +462,23 @@ async function writeMapFile($: EngineInterface): Promise<void> {
   const c = await read($, campaign)
   const prog = await read($, progress)
   const lvl = levelOf(prog.xp)
+  const load = await loadoutOf($)
+  // Each road's skills the party doesn't carry yet: what equipping them would buy.
+  const withBoosts = {
+    ...map,
+    arcs: map.arcs.map(a => ({
+      ...a,
+      milestones: a.milestones.map(m => ({
+        ...m,
+        routes: m.routes.map(r => ({
+          ...r,
+          boosts: (r.modifiers ?? []).filter(md => md.skill && !effectiveMod(md, load).active).map(md => ({ skill: md.skill as string, value: md.value })),
+        })),
+      })),
+    })),
+  }
   const html = renderMapHtml({
-    map,
+    map: withBoosts,
     quest: c && c.quest && !c.completed ? { name: c.quest, dc: c.questDc, milestone: c.milestone, stage: c.stage } : null,
     history: prog.history,
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
@@ -1006,7 +1079,7 @@ export const register: Register = (on, options) => {
     const path = cwd ? `${cwd}/${MAP_FILE}` : MAP_FILE
     try {
       const { platform } = await $.session.info()
-      const opener = platform === 'darwin' || platform === 'macos' ? 'open' : platform === 'win32' || platform === 'windows' ? 'explorer' : 'xdg-open'
+      const opener = platform === 'macos' ? 'open' : platform === 'windows' ? 'explorer' : 'xdg-open'
       const run = await $.process.run([opener, path], { timeoutMs: 10000 })
       if (run.exitCode === 0) return { text: `The map is open in your browser. It redraws itself as the campaign moves: ${path}` }
     } catch {
@@ -1028,7 +1101,9 @@ export const register: Register = (on, options) => {
     const roller = titleCase(classKey(str(a.roller, 40) || 'DM'))
     const dc = clampInt(a.dc, 1, 30, 15)
     const modifiers = modsOf(a.modifiers)
-    const mod = modifiers.reduce((s, m) => s + m.value, 0)
+    const load = await loadoutOf($)
+    const mod = sumMods(modifiers, load)
+    const idle = modifiers.filter(m => m.skill && !effectiveMod(m, load).active)
     const edge = edgeOf(a.edge)
     const odds = oddsOf(dc, mod, edge)
     const rollFor: RollFor = ROLL_FOR.includes(a.for as RollFor) ? (a.for as RollFor) : 'quest'
@@ -1081,6 +1156,7 @@ export const register: Register = (on, options) => {
 
     const text = [
       `${title} ${roller} ${diceText} ${signed(mod)} = ${total} vs DC ${dc}. The odds were ${pct(odds)}${edge !== 'none' ? ` with ${edge}` : ''}.`,
+      idle.length ? `Not counted, because nobody carries the skill: ${idle.map(m => `${signed(m.value)} ${m.label} (${m.skill})`).join(', ')}.` : '',
       rollFor === 'quest'
         ? `Next: ${guide}`
         : `Next: this roll was for a side task (${rollFor}), so the quest doesn't retreat and its count doesn't change. ${SIDE_GUIDE[rollFor] ?? ''} Don't record it with campaign_update retreat.`,
@@ -1094,11 +1170,12 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__dungeons__scry_paths' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
     const raw = Array.isArray(a.paths) ? a.paths.slice(0, 4) : []
+    const load = await loadoutOf($)
     const list: Path[] = raw
       .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null)
       .map((p, i) => {
         const modifiers = modsOf(p.modifiers)
-        const mod = modifiers.reduce((s, m) => s + m.value, 0)
+        const mod = sumMods(modifiers, load)
         const dc = clampInt(p.dc, 1, 30, 15)
         const edge = edgeOf(p.edge)
         return {
@@ -1590,14 +1667,16 @@ export const register: Register = (on, options) => {
     const a = e as unknown as Record<string, unknown>
     const c = await read($, campaign)
     if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    const load = await loadoutOf($)
     const rooms: PlannedRoom[] = (Array.isArray(a.rooms) ? a.rooms : [])
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
       .slice(0, 12)
       .map((x, i) => {
         const modifiers = modsOf(x.modifiers)
-        const mod = modifiers.reduce((s, m) => s + m.value, 0)
+        const mod = sumMods(modifiers, load)
         const dc = clampInt(x.dc, 1, 30, 10)
-        return { id: str(x.id, 20) || `r${i + 1}`, name: str(x.name, 120) || `Room ${i + 1}`, dc, mod, odds: oddsOf(dc, mod, edgeOf(x.edge)) }
+        const edge = edgeOf(x.edge)
+        return { id: str(x.id, 20) || `r${i + 1}`, name: str(x.name, 120) || `Room ${i + 1}`, dc, mod, odds: oddsOf(dc, mod, edge), modifiers, edge }
       })
     await update($, campaign, cur => (cur ? { ...cur, rooms, readiness: null, readings: [] } : cur))
     openPane($)
@@ -1826,6 +1905,7 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__dungeons__map_update' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
     const before = await read($, campaignMap)
+    const load = await loadoutOf($)
     const reachedBefore = new Set(before?.arcs.flatMap(arc => arc.milestones.filter(m => m.status === 'reached').map(m => m.id)) ?? [])
     const warnings: string[] = []
     let sawCurrent = false
@@ -1862,11 +1942,13 @@ export const register: Register = (on, options) => {
                       const route: Route = { name: str(r.name, 80) || 'A route', note: str(r.note, 160), chosen: r.chosen === true }
                       if (status === 'current' && typeof r.dc === 'number') {
                         const modifiers = modsOf(r.modifiers)
-                        const mod = modifiers.reduce((s, md) => s + md.value, 0)
+                        const mod = sumMods(modifiers, load)
                         const dc = clampInt(r.dc, 1, 30, 15)
                         route.dc = dc
                         route.mod = mod
-                        route.odds = oddsOf(dc, mod, edgeOf(r.edge))
+                        route.modifiers = modifiers
+                        route.edge = edgeOf(r.edge)
+                        route.odds = oddsOf(dc, mod, route.edge)
                       }
                       return route
                     })
@@ -1989,15 +2071,21 @@ export const register: Register = (on, options) => {
         }
       }
       await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
+      // What the plugin hands over on its own: the player's enchantments to those
+      // they bind, and the party's loadout to the Wizard who rates the odds.
+      const cur = await read($, campaign)
+      const extra: string[] = []
       const lead = ENCHANTMENT_BRIEF[cls]
-      if (lead !== undefined) {
-        const cur = await read($, campaign)
-        const list = cur?.enchantments ?? []
-        if (cur && list.length > 0) {
-          await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
-          await log($, titleCase(cls), 'campaign', `carries ${list.length} enchantment${list.length === 1 ? '' : 's'} from the player`)
-          return next({ ...e, prompt: `${e.prompt}\n\n${enchantmentBrief(cur, lead)}` })
-        }
+      if (cur && lead !== undefined && (cur.enchantments ?? []).length > 0) {
+        extra.push(enchantmentBrief(cur, lead))
+        await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
+      }
+      if (cur && cls === 'wizard') {
+        extra.push(loadoutBrief(cur, (await read($, progress)).skills))
+      }
+      if (extra.length > 0) {
+        await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
+        return next({ ...e, prompt: `${e.prompt}\n\n${extra.join('\n\n')}` })
       }
     }
     if (type === `${PLUGIN}:oracle`) {
@@ -2271,6 +2359,10 @@ export const register: Register = (on, options) => {
                                 {narrow ? '' : ` ${'▰'.repeat(Math.round(r.odds * 5))}${'▱'.repeat(5 - Math.round(r.odds * 5))}`}
                               </Text>
                             )}
+                            {!narrow &&
+                              (r.modifiers ?? [])
+                                .filter(md => md.skill && !(c?.party ?? []).some(p => p.buffs.includes(md.skill as string)))
+                                .map(md => <Text dimColor>{` · ${signed(md.value)} with ${md.skill}`}</Text>)}
                           </Text>
                         ))}
                       {!isFrontier && !done && ms.routes.length > 0 && arc.status !== 'next' && (

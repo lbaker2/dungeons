@@ -102,6 +102,7 @@ const TEMPLATE = String.raw`<!doctype html>
   .odds { font-variant-numeric: tabular-nums; }
   .bar { grid-column: 2 / 4; height: 3px; background: rgba(233,228,216,.12); margin-top: -1px; }
   .bar i { display: block; height: 100%; }
+  .boost { grid-column: 2 / 4; font-size: 13px; color: var(--gold); opacity: .85; letter-spacing: .03em; }
   .quest { border-left: 2px solid var(--gold); padding: 4px 0 4px 10px; font-size: 15px; }
   footer { position: fixed; left: 28px; bottom: 20px; right: 380px; display: flex; gap: 22px; flex-wrap: wrap;
     font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
@@ -293,7 +294,8 @@ const TEMPLATE = String.raw`<!doctype html>
       ms.routes.forEach(function (r) {
         var o = typeof r.odds === 'number' ? r.odds : null;
         h += '<div class="road' + (r.chosen ? ' chosen' : '') + '"><span>' + (r.chosen ? '▸' : '·') + '</span><span>' + esc(r.name) + '</span><span class="odds" style="color:' + (o === null ? 'var(--dim)' : oddsColor(o)) + '">' + (o === null ? 'sketched' : Math.round(o * 100) + '%') + '</span>' +
-          (o === null ? '' : '<div class="bar"><i style="width:' + Math.round(o * 100) + '%;background:' + oddsColor(o) + '"></i></div>') + '</div>';
+          (o === null ? '' : '<div class="bar"><i style="width:' + Math.round(o * 100) + '%;background:' + oddsColor(o) + '"></i></div>') +
+          (r.boosts && r.boosts.length ? '<div class="boost">' + r.boosts.map(function (b) { return 'Equip ' + esc(b.skill) + ': ' + (b.value > 0 ? '+' : '') + b.value; }).join(' · ') + '</div>' : '') + '</div>';
       });
       h += '<div class="rule"></div>';
     }

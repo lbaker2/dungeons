@@ -4,7 +4,8 @@ export type Edge = 'advantage' | 'disadvantage' | 'none'
 
 export type Outcome = 'critical' | 'success' | 'cost' | 'retreat' | 'fumble'
 
-export type Modifier = { label: string; value: number }
+// skill: evidence that holds only while someone in the party carries that skill.
+export type Modifier = { label: string; value: number; skill?: string }
 
 export type Member = { cls: string; buffs: string[] }
 
@@ -59,7 +60,8 @@ export type CalRecord = {
 // rooms holds the room ids it's cast on; empty means every room.
 export type Enchantment = { id: string; text: string; rooms: string[] }
 
-export type PlannedRoom = { id: string; name: string; dc: number; mod: number; odds: number }
+// mod and odds are recalculated from modifiers and edge whenever the party's loadout changes.
+export type PlannedRoom = { id: string; name: string; dc: number; mod: number; odds: number; modifiers?: Modifier[]; edge?: Edge }
 
 export type ReadyRoom = {
   id: string
@@ -76,7 +78,7 @@ export type ReadyRoom = {
 
 export type Readiness = { rooms: ReadyRoom[]; ready: boolean; override: string }
 
-export type Route = { name: string; note: string; chosen: boolean; dc?: number; mod?: number; odds?: number }
+export type Route = { name: string; note: string; chosen: boolean; dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }
 
 export type Milestone = { id: string; name: string; check: string; linear: string; status: 'open' | 'reached'; routes: Route[] }
 

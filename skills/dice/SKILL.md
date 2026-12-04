@@ -32,6 +32,8 @@ Each modifier needs a short label the player can read. Typical values:
 - −3 touches many services
 - −2 an unfamiliar library or API
 
+**Evidence that rests on a skill names it.** When a modifier is really "the party carries a buff for this terrain", put the skill's name in the modifier's `skill` field: `{ label: "Stripe know-how", value: 2, skill: "stripe-billing" }`. The plugin counts it only while someone in the party carries that skill, and recalculates the odds on the table and the map whenever the loadout changes. A skill's record weighs in: an attuned skill (★) counts one more, and a flagged one (⚠) counts −1, whatever its value. Rate skills the party doesn't carry yet the same way: the map shows the player what equipping them would buy.
+
 ## Advantage and disadvantage
 
 - **Advantage**: a Rogue or Ranger scouted this room, or the Oracle granted it. Roll two dice, keep the higher.
