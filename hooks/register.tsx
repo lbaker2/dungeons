@@ -9,6 +9,8 @@ import type {
   Edge,
   CalRecord,
   Enchantment,
+  Key,
+  MiniBoss,
   FogTile,
   LedgerEntry,
   Member,
@@ -425,20 +427,25 @@ async function loadoutOf($: EngineInterface): Promise<Loadout> {
 // and the map's rated roads from their modifiers before anything is saved or drawn.
 async function refreshOdds($: EngineInterface): Promise<void> {
   const load = await loadoutOf($)
-  const redo = <T extends { dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }>(x: T): T => {
-    if (!x.modifiers || typeof x.dc !== 'number') return x
-    const mod = sumMods(x.modifiers, load)
+  const keys = ((await read($, progress)).keys ?? []).filter(k => k.status === 'held')
+  const keyBonus = (msId: string) => keys.filter(k => k.opens.includes(msId)).reduce((s, k) => s + k.bonus, 0)
+  // Odds come from the stored modifiers each time, so nothing is counted twice:
+  // a road rated before modifiers were kept gets its old total as one modifier.
+  const redo = <T extends { dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }>(x: T, msId: string): T => {
+    if (typeof x.dc !== 'number') return x
+    const modifiers = x.modifiers ?? [{ label: 'Rated', value: x.mod ?? 0 }]
+    const mod = sumMods(modifiers, load) + keyBonus(msId)
     const odds = oddsOf(x.dc, mod, x.edge ?? 'none')
-    return mod === x.mod && odds === x.odds ? x : { ...x, mod, odds }
+    return mod === x.mod && odds === x.odds && x.modifiers ? x : { ...x, modifiers, mod, odds }
   }
   const c = await read($, campaign)
-  if (c && c.rooms.some(r => r.modifiers?.some(m => m.skill))) {
-    await update($, campaign, cur => (cur ? { ...cur, rooms: cur.rooms.map(redo) } : cur))
+  if (c && c.rooms.length > 0) {
+    await update($, campaign, cur => (cur ? { ...cur, rooms: cur.rooms.map(r => redo(r, cur.milestone)) } : cur))
   }
   const map = await read($, campaignMap)
-  if (map && map.arcs.some(a => a.milestones.some(m => m.routes.some(r => r.modifiers?.some(md => md.skill))))) {
+  if (map) {
     await update($, campaignMap, cur =>
-      cur ? { ...cur, arcs: cur.arcs.map(a => ({ ...a, milestones: a.milestones.map(m => ({ ...m, routes: m.routes.map(redo) })) })) } : cur,
+      cur ? { ...cur, arcs: cur.arcs.map(a => ({ ...a, milestones: a.milestones.map(m => ({ ...m, routes: m.routes.map(r => redo(r, m.id)) })) })) } : cur,
     )
   }
 }
@@ -486,6 +493,8 @@ async function writeMapFile($: EngineInterface): Promise<void> {
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
     updated: await $.clock.now(),
+    keys: (prog.keys ?? []).filter(k => k.status === 'held').map(k => ({ id: k.id, name: k.name, finding: k.finding, opens: k.opens, bonus: k.bonus })),
+    bosses: (prog.bosses ?? []).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, status: b.status, note: b.note })),
   }
   try {
     await $.fs.write(MAP_FILE, renderMapHtml(data))
@@ -892,6 +901,48 @@ export const register: Register = (on, options) => {
     })
 
     await $.tool.register({
+      name: 'keyring',
+      title: 'Keyring',
+      isDeferred: false,
+      description:
+        'Forge a key: something the party learned or built that makes a later milestone easier, such as shaping code to be reusable for a vertical the map says comes next. ' +
+        'A key names the milestones (doors) it opens, the evidence it rests on (a commit, a module, a finding), and a bonus of +1 to +3. ' +
+        'It adds its bonus to every rated road to those milestones, and to the rooms of a quest that moves one, until every door it opens is reached. ' +
+        'Be honest: a key needs real evidence and a named door, never a hope. Drop a key that turned out not to help, with why. Call with no fields to read the keyring.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'A few words, such as "Billing module ready for usage".' },
+          finding: { type: 'string', description: 'What was learned or built, in a line.' },
+          opens: { type: 'array', items: { type: 'string' }, description: 'Milestone ids on the map this key makes easier.' },
+          bonus: { type: 'integer', minimum: 1, maximum: 3, description: '+1 a head start, +2 a real shortcut, +3 the hard part is already solved.' },
+          evidence: { type: 'string', description: 'What shows the key is real: a commit, file, module or recorded finding.' },
+          drop: { type: 'string', description: 'The id of a key to drop.' },
+          reason: { type: 'string', description: 'Why it was dropped.' },
+        },
+      },
+    })
+
+    await $.tool.register({
+      name: 'mini_boss',
+      title: 'Mini boss',
+      isDeferred: false,
+      description:
+        'Mark a mini boss at a milestone: a hard problem a quest revealed there (a blocker the boss fight or a retreat uncovered that this quest did not beat). ' +
+        'It shows on the map as still standing until a quest beats it. Pass status defeated, with its id, when it is beaten.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The mini boss id, to update one already marked.' },
+          milestone: { type: 'string', description: 'The milestone id on the map where it stands.' },
+          name: { type: 'string', description: 'What it is, in a few words.' },
+          status: { type: 'string', enum: ['alive', 'defeated'] },
+          note: { type: 'string', description: 'One line: what makes it hard, or how it was beaten.' },
+        },
+      },
+    })
+
+    await $.tool.register({
       name: 'enchant',
       title: 'Enchant',
       isDeferred: false,
@@ -924,6 +975,8 @@ export const register: Register = (on, options) => {
           campaign: { type: 'string', description: 'The campaign: the Linear initiative.' },
           outcome: { type: 'string', description: 'The outcome as a win condition: "You\'ll know you\'ve won when…"' },
           source: { type: 'string', description: 'The Linear initiative it came from: its name, key or URL.' },
+          boss: { type: 'string', description: 'The big boss at the end of the road: the hardest thing standing between the party and the outcome, known from the start even if its land is still fog.' },
+          bossNote: { type: 'string', description: 'One line on why it is the big boss.' },
           arcs: {
             type: 'array',
             items: {
@@ -1847,6 +1900,84 @@ export const register: Register = (on, options) => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
+  // --- Keys and mini bosses: what the party carries forward, and what's still standing --
+
+  on('tool.run', { tool: 'mcp__dungeons__keyring' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const map = await read($, campaignMap)
+    const prog = await read($, progress)
+    const keys = prog.keys ?? []
+    const msName = (id: string) => map?.arcs.flatMap(x => x.milestones).find(m => m.id === id)?.name ?? id
+    const ring = () => {
+      const held = (prog.keys ?? keys).filter(k => k.status === 'held')
+      return held.length ? held.map(k => `${k.id} 🗝 ${k.name} (+${k.bonus}): opens ${k.opens.map(msName).join(', ')}`).join('\n') : 'The keyring is empty.'
+    }
+    const drop = str(a.drop, 20)
+    if (drop) {
+      const k = keys.find(x => x.id === drop)
+      if (!k) return { result: `No key ${drop}.\n${ring()}` }
+      await update($, progress, p => ({ ...p, keys: (p.keys ?? []).filter(x => x.id !== drop) }))
+      await log($, 'Party', 'map', `dropped the key **${k.name}**${str(a.reason, 200) ? `: ${str(a.reason, 200)}` : ''}`)
+      return { result: `Dropped ${k.name}. The odds behind its doors no longer count it.` }
+    }
+    const name = str(a.name, 80)
+    if (!name) return { result: ring() }
+    if (!map) return { result: 'There is no campaign map yet: a key opens a milestone on it. Draw the map at the war table first.' }
+    const all = new Map(map.arcs.flatMap(x => x.milestones).map(m => [m.id, m] as const))
+    const asked = Array.isArray(a.opens) ? a.opens.map(x => str(x, 20)).filter(Boolean) : []
+    const opens = asked.filter(id => all.has(id) && all.get(id)?.status !== 'reached')
+    if (opens.length === 0) return { result: `A key has to open a milestone that's still ahead. The milestones ahead are: ${[...all.values()].filter(m => m.status !== 'reached').map(m => `${m.id} ${m.name}`).join(', ')}.` }
+    const evidence = str(a.evidence, 200)
+    if (!evidence) return { result: 'A key needs evidence: the commit, module, file or finding that makes it real. Nothing was forged.' }
+    const c = await read($, campaign)
+    let n = 1
+    while (keys.some(k => k.id === `k${n}`)) n += 1
+    const key: Key = { id: `k${n}`, name, finding: str(a.finding, 240), opens, bonus: clampInt(a.bonus, 1, 3, 1), evidence, quest: c?.quest ?? '', status: 'held' }
+    await update($, progress, p => ({ ...p, keys: [...(p.keys ?? []), key] }))
+    openPane($)
+    await log($, 'Party', 'map', `forged the key **${name}** (+${key.bonus}): opens ${opens.map(msName).join(', ')}`)
+    const skipped = asked.filter(id => !opens.includes(id))
+    return {
+      result: [
+        `🗝 ${key.id} ${name} is on the keyring: +${key.bonus} on every road to ${opens.map(msName).join(', ')}, and on the rooms of a quest that moves one.`,
+        skipped.length ? `Not doors ahead, so left off: ${skipped.join(', ')}.` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  on('tool.run', { tool: 'mcp__dungeons__mini_boss' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const map = await read($, campaignMap)
+    const prog = await read($, progress)
+    const bosses = prog.bosses ?? []
+    const id = str(a.id, 20)
+    const status: MiniBoss['status'] = a.status === 'defeated' ? 'defeated' : 'alive'
+    const note = str(a.note, 200)
+    const c = await read($, campaign)
+    if (id) {
+      const b = bosses.find(x => x.id === id)
+      if (!b) return { result: `No mini boss ${id}. Standing: ${bosses.filter(x => x.status === 'alive').map(x => `${x.id} ${x.name}`).join(', ') || 'none'}.` }
+      await update($, progress, p => ({ ...p, bosses: (p.bosses ?? []).map(x => (x.id === id ? { ...x, status, note: note || x.note, quest: status === 'defeated' ? c?.quest || x.quest : x.quest } : x)) }))
+      openPane($)
+      await log($, 'Party', 'map', status === 'defeated' ? `defeated the mini boss **${b.name}**${note ? `: ${note}` : ''}` : `found the mini boss **${b.name}** standing again${note ? `: ${note}` : ''}`)
+      return { result: status === 'defeated' ? `☠ ${b.name} is beaten. The map marks it defeated.` : `☠ ${b.name} is standing again.` }
+    }
+    const msId = str(a.milestone, 20)
+    const ms = map?.arcs.flatMap(x => x.milestones).find(m => m.id === msId)
+    if (!ms) return { result: `There's no milestone ${msId || '(none given)'} on the map.` }
+    const name = str(a.name, 80)
+    if (!name) return { result: 'Name the mini boss: what the quest revealed, in a few words.' }
+    let n = 1
+    while (bosses.some(b => b.id === `b${n}`)) n += 1
+    const boss: MiniBoss = { id: `b${n}`, milestone: ms.id, name, status, quest: c?.quest ?? '', note }
+    await update($, progress, p => ({ ...p, bosses: [...(p.bosses ?? []), boss] }))
+    openPane($)
+    await log($, 'Party', 'map', `${status === 'alive' ? 'revealed' : 'revealed and beat'} the mini boss **${name}** at ${ms.name}${note ? `: ${note}` : ''}`)
+    return { result: `☠ ${boss.id} ${name} stands at ${ms.name}${status === 'defeated' ? ', already beaten' : ' until a quest beats it'}.` }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- Enchantments: the player's own knowledge on the Fighter's blade ------
 
   on('tool.run', { tool: 'mcp__dungeons__enchant' }, async ($, e) => {
@@ -1981,11 +2112,13 @@ export const register: Register = (on, options) => {
         }
       })
     if (!sawCurrent && arcs.some(arc => arc.status !== 'done')) warnings.push('No arc is current. Choose the one the party is in now.')
+    const bossName = str(a.boss, 120)
     const map: CampaignMap = {
       campaign: str(a.campaign, 160),
       outcome: str(a.outcome, 300),
       source: str(a.source, 200),
       arcs,
+      ...(bossName ? { boss: { name: bossName, note: str(a.bossNote, 240) } } : before?.boss ? { boss: before.boss } : {}),
     }
     await update($, campaignMap, () => map)
     openPane($)
@@ -2030,8 +2163,15 @@ export const register: Register = (on, options) => {
         : m,
     )
     if (next) await update($, progress, p => ({ ...p, xp: Math.max(p.xp, next.xp), levelUp: next.level }))
+    // A key whose every door is now open has done its work.
+    const reachedNow = new Set([...map.arcs.flatMap(x => x.milestones.filter(m => m.status === 'reached').map(m => m.id)), id])
+    const turned = ((await read($, progress)).keys ?? []).filter(k => k.status === 'held' && k.opens.every(o => reachedNow.has(o)))
+    if (turned.length) {
+      await update($, progress, p => ({ ...p, keys: (p.keys ?? []).map(k => (turned.some(t => t.id === k.id) ? { ...k, status: 'used' as const } : k)) }))
+    }
     openPane($)
     await log($, 'Party', 'map', `reached the milestone **${ms.name}**${evidence ? `: ${evidence}` : ''}`)
+    for (const k of turned) await log($, 'Party', 'map', `turned the key **${k.name}**: every door it opened is open`)
     if (next) {
       await log($, 'Party', 'xp', `reached **level ${next.level}, ${next.title}** at a milestone. Unlocked: ${next.note}`)
       $.ui.toast(`Milestone reached: ${ms.name}. The party is level ${next.level}, ${next.title}.`)
@@ -2253,6 +2393,12 @@ export const register: Register = (on, options) => {
       const arc = arcs[idx]
       const chapterOf = (i: number) => `Chapter ${i + 1}`
       const short = (name: string, n: number) => (name.length > n ? `${cut(name, n - 1)}…` : name)
+      const foesAt = (id: string) => {
+        const list = (prog.bosses ?? []).filter(b => b.milestone === id)
+        const alive = list.filter(b => b.status === 'alive').length
+        return { alive, beaten: list.length - alive }
+      }
+      const keysAt = (id: string) => (prog.keys ?? []).filter(k => k.status === 'held' && k.opens.includes(id)).reduce((t, k) => t + k.bonus, 0)
 
       // The road: every arc on one line, done behind, fog ahead collapsed.
       const fogCount = arcs.filter(a => a.status === 'fog').length
@@ -2276,6 +2422,7 @@ export const register: Register = (on, options) => {
             </Text>
           ))}
           {fogCount > 0 && <Text dimColor>{narrow ? ` ┄ ░${fogCount}` : ` ┄ ░░ ${fogCount} in fog`}</Text>}
+          {map.boss && <Text color="error">{` ┄ ☠ ${short(map.boss.name, nameLen)}`}</Text>}
         </Text>
       )
 
@@ -2334,6 +2481,9 @@ export const register: Register = (on, options) => {
                           <Text color={best >= 0.65 ? 'success' : best >= 0.4 ? 'warning' : 'error'}>{`  ${pct(best)}`}</Text>
                         )}
                         {!done && needs !== null && <Text color="error">{` ⚠ L${needs}`}</Text>}
+                        {foesAt(ms.id).alive > 0 && <Text color="error">{` ☠${foesAt(ms.id).alive > 1 ? foesAt(ms.id).alive : ''}`}</Text>}
+                        {foesAt(ms.id).alive === 0 && foesAt(ms.id).beaten > 0 && <Text color="success">{' ☠✓'}</Text>}
+                        {!done && keysAt(ms.id) > 0 && <Text color="warning">{` 🗝+${keysAt(ms.id)}`}</Text>}
                         {quests.length > 0 && <Text dimColor>{`  · ${wins}/${quests.length} won`}</Text>}
                       </Text>
                       {here && (
@@ -2349,6 +2499,16 @@ export const register: Register = (on, options) => {
                           {rail}won when: {ms.check}
                         </Text>
                       )}
+                      {(isFrontier || here) &&
+                        (prog.bosses ?? [])
+                          .filter(b => b.milestone === ms.id && b.status === 'alive')
+                          .map(b => (
+                            <Text wrap="truncate-end">
+                              <Text dimColor>{rail}</Text>
+                              <Text color="error">☠ {b.name}</Text>
+                              <Text dimColor> · still standing</Text>
+                            </Text>
+                          ))}
                       {isFrontier && ms.routes.length > 0 && <Text dimColor>{rail}roads:</Text>}
                       {isFrontier &&
                         ms.routes.map(r => (
@@ -2409,7 +2569,7 @@ export const register: Register = (on, options) => {
             )}
             {next && <Button key="map-next" label={`${short(next.name, narrow ? 8 : 14)} ▶`} variant="secondary" onPress={() => update($, mapFocus, () => next.id)} />}
           </Box>
-          {!narrow && <Text dimColor>⚑ conquered · ◉ here · ◌ foresight · ░ fog · ⚔ quest underway · % best road · ⚠ L3 needs level 3</Text>}
+          {!narrow && <Text dimColor>⚑ conquered · ◉ here · ◌ foresight · ░ fog · ⚔ quest underway · % best road · ⚠ L3 needs level 3 · ☠ mini boss standing · ☠✓ beaten · 🗝 key</Text>}
           {!narrow && <Text dimColor>The illustrated map: /dungeon-map</Text>}
         </Box>
       )

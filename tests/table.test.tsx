@@ -705,3 +705,48 @@ test('evidence tied to a skill counts only while the party carries it, and its r
   expect(brief).toMatch(/## The party's loadout/)
   expect(brief).toMatch(/Fighter: stripe-billing ★ attuned, old-mailer ⚠ flagged/)
 })
+
+test('keys open later doors, mini bosses stand until beaten, and the big boss waits at the end', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Hosted checkout', stage: 'crawl', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({
+    tool: 'mcp__dungeons__map_update',
+    campaign: 'Billing',
+    boss: 'Enterprise procurement',
+    bossNote: 'Every big customer wants a custom contract.',
+    arcs: [
+      { id: 'a1', name: 'Money moves', status: 'current', milestones: [
+        { id: 'm1', name: 'First invoice', routes: [{ name: 'Hosted checkout', dc: 10 }] },
+        { id: 'm2', name: 'Usage billing', routes: [{ name: 'Metered prices', dc: 14 }] },
+      ] },
+      { id: 'a2', name: 'Self-serve', status: 'next', milestones: [{ id: 'm3', name: 'Upgrades' }] },
+    ],
+  } as never)
+
+  const bad = await $.tool.call({ tool: 'mcp__dungeons__keyring', name: 'Hope', opens: ['m2'], bonus: 2 } as never)
+  expect(String(bad.result)).toMatch(/needs evidence/)
+  const key = await $.tool.call({ tool: 'mcp__dungeons__keyring', name: 'Prices as data', finding: 'Plans read prices from one table', opens: ['m2', 'm9'], bonus: 2, evidence: 'commit a1b2c3: prices table' } as never)
+  expect(String(key.result)).toMatch(/k1 Prices as data is on the keyring: \+2 on every road to Usage billing/)
+  expect(String(key.result)).toMatch(/left off: m9/)
+
+  const boss = await $.tool.call({ tool: 'mcp__dungeons__mini_boss', milestone: 'm1', name: 'Webhook replay attacks', note: 'Signatures unchecked' } as never)
+  expect(String(boss.result)).toMatch(/b1 Webhook replay attacks stands at First invoice/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-map' })
+  // DC 14 with the key's +2 needs 12: 45%. The key and the standing mini boss both show.
+  expect(await ui.find({ type: 'Text', text: /45%/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /🗝\+2/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /☠ Webhook replay attacks/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /☠ Enterprise procur/ })).toBeTruthy()
+
+  await $.tool.call({ tool: 'mcp__dungeons__mini_boss', id: 'b1', status: 'defeated', note: 'Signatures verified' } as never)
+  expect(await ui.find({ type: 'Text', text: /☠✓/ })).toBeTruthy()
+
+  // Reaching every door a key opens turns it, and its bonus stops counting.
+  await $.tool.call({ tool: 'mcp__dungeons__milestone_reached', id: 'm2', evidence: 'Metered invoices live' } as never)
+  const ring = await $.tool.call({ tool: 'mcp__dungeons__keyring' } as never)
+  expect(String(ring.result)).toMatch(/The keyring is empty/)
+  await ui.unmount()
+})

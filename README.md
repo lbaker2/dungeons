@@ -50,6 +50,12 @@ No API key goes into the plugin for Claude itself: it runs on your Claude Code s
 
 5. **Play.** `/dungeons:war-table` to draw the campaign map from a Linear initiative, or `/dungeons:campaign` with a quest.
 
+### Bosses and keys
+
+- **The big boss** waits at the end of the road: the hardest thing between the party and the campaign's outcome, named at the war table and shown even while its land is fog.
+- **Mini bosses** are hard problems a quest revealed at a milestone, usually at the boss fight. A red skull marks one still standing; a struck-through one has been beaten.
+- **Keys** are things you learned or built that make a later door easier, like shaping a module for the vertical you know comes next. A key names the milestones it opens, the evidence it rests on, and a bonus of +1 to +3 that counts on every road and room behind those doors until they're reached. The 🗝 shows on each door it opens, and the keyring shows what you hold.
+
 ### The illustrated map, and sharing it
 
 `/dungeon-map` opens the campaign as an illustrated map in your browser: a misty landscape in perspective, keeps for milestones with each one's best odds, ⚠ where even the easiest road is above the party's level, cloud banks over the arcs still in fog, and a panel with each milestone's roads. It's written to `.dungeons/map.html` and redraws as the campaign moves.

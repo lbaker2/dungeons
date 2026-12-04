@@ -12,6 +12,9 @@ export type MapPageData = {
   // The ladder, to say which level a road too hard for the party needs.
   ladder: { level: number; maxDc: number }[]
   updated: number
+  // The keyring and the mini bosses, by milestone id.
+  keys: { id: string; name: string; finding: string; opens: string[]; bonus: number }[]
+  bosses: { id: string; milestone: string; name: string; status: 'alive' | 'defeated'; note: string }[]
 }
 
 const jsonForScript = (v: unknown): string =>
@@ -71,6 +74,7 @@ const TEMPLATE = String.raw`<!doctype html>
   #clouds, #overlay { position: fixed; inset: 0; pointer-events: none; }
   #waiting { position: fixed; inset: 0; display: grid; place-items: center; font: 600 15px var(--ui); letter-spacing: .25em;
     text-transform: uppercase; color: var(--mist); background: var(--night); z-index: 5; padding: 24px; text-align: center; }
+  #waiting[hidden] { display: none; }
   #scrim { position: fixed; inset: 0; pointer-events: none;
     background: linear-gradient(180deg, rgba(8,10,13,.85) 0, rgba(8,10,13,0) 190px), linear-gradient(0deg, rgba(8,10,13,.8) 0, rgba(8,10,13,0) 120px); }
   .cloud { position: absolute; border-radius: 50%; filter: blur(28px); opacity: .5;
@@ -90,6 +94,20 @@ const TEMPLATE = String.raw`<!doctype html>
   .badge { display: inline-block; margin-top: 2px; padding: 0 6px; font: 600 12px var(--ui); letter-spacing: .06em; border-radius: 2px;
     background: rgba(10,12,15,.75); border: 1px solid currentColor; text-shadow: none; }
   .badge.warn { color: #e07a6a; margin-left: 4px; }
+  .badge.key { color: var(--gold); margin-left: 4px; }
+  .keep { position: relative; display: inline-block; }
+  .foe { position: absolute; right: -14px; top: -6px; display: flex; align-items: center; filter: drop-shadow(0 1px 2px #000); }
+  .foe b { font: 600 11px var(--ui); margin-left: 1px; }
+  .foe.alive { color: #e0584a; animation: menace 1.8s ease-in-out infinite; }
+  .foe.beaten { color: #6c757c; }
+  .foe.beaten::after { content: ''; position: absolute; left: -1px; right: -1px; top: 7px; height: 2px; background: #7fb08a; transform: rotate(-35deg); }
+  @keyframes menace { 0%, 100% { filter: drop-shadow(0 0 2px rgba(224,88,74,.4)); } 50% { filter: drop-shadow(0 0 7px rgba(224,88,74,.95)); } }
+  .lair { position: absolute; transform: translate(-50%, -100%); text-align: center; pointer-events: auto; cursor: pointer; z-index: 2; }
+  .lair svg { display: block; margin: 0 auto; filter: drop-shadow(0 0 14px rgba(192,88,74,.7)); }
+  .lair .bossname { margin-top: 4px; font: 700 15px var(--title); letter-spacing: .14em; text-transform: uppercase; color: #e07a6a; text-shadow: 0 2px 6px #000, 0 0 12px #000; white-space: nowrap; }
+  .lair .bosskick { font: 500 11px var(--ui); letter-spacing: .3em; text-transform: uppercase; color: var(--mist); text-shadow: 0 1px 4px #000; }
+  #panel .sub { font-size: 13px; color: var(--dim); margin: 2px 0 4px 18px; }
+  #ring { color: var(--gold) !important; letter-spacing: .08em; }
   .marker { position: absolute; left: 50%; bottom: calc(100% + 2px); transform: translateX(-50%); animation: bob 1.6s ease-in-out infinite; }
   @keyframes bob { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -6px); } }
   .region { position: absolute; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
@@ -146,7 +164,7 @@ const TEMPLATE = String.raw`<!doctype html>
     .loc .name { font-size: 11px; }
     .loc.ahead .name, .loc.foresight .name { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { .cloud, .marker { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive { animation: none; } }
 </style>
 </head>
 <body>
@@ -155,7 +173,7 @@ const TEMPLATE = String.raw`<!doctype html>
 <div id="scrim"></div>
 <div id="overlay"></div>
 <div id="compass"></div>
-<header><h1 id="title"></h1><p id="outcome"></p></header>
+<header><h1 id="title"></h1><p id="outcome"></p><p id="ring"></p></header>
 <aside id="panel" aria-live="polite"></aside>
 <div id="waiting">Unrolling the map…</div>
 <button id="home" type="button">◉ Where we are</button>
@@ -176,12 +194,29 @@ const TEMPLATE = String.raw`<!doctype html>
 
   document.getElementById('title').textContent = M.campaign;
   document.getElementById('outcome').textContent = M.outcome || '';
+  var ringN = (D.keys || []).length;
+  document.getElementById('ring').textContent = ringN ? '🗝 Keyring · ' + ringN + ' key' + (ringN === 1 ? '' : 's') + ' held' : '';
   document.getElementById('lvl').innerHTML = 'Party <b>level ' + D.level.level + '</b> · ' + esc(D.level.title);
   document.getElementById('upd').textContent = 'Drawn ' + new Date(D.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function el(tag, attrs, parent) { var n = document.createElementNS(NS, tag); for (var k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; }
 
+  function bossesAt(id) { return (D.bosses || []).filter(function (b) { return b.milestone === id; }); }
+  function keysFor(id) { return (D.keys || []).filter(function (k) { return k.opens.indexOf(id) >= 0; }); }
+  var SKULL = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1C4.1 1 1.5 3.6 1.5 7c0 2 .9 3.4 2.3 4.2V14h2v-1.5h1.2V14h2v-1.5h1.2V14h2v-2.8c1.4-.8 2.3-2.2 2.3-4.2C14.5 3.6 11.9 1 8 1z" fill="currentColor"/><circle cx="5.4" cy="7.4" r="1.6" fill="#12161b"/><circle cx="10.6" cy="7.4" r="1.6" fill="#12161b"/></svg>';
+  var LAIR = '<svg width="58" height="58" viewBox="0 0 58 58"><path d="M6 56V30l6-6v-8h5v5l5-5V6l7-5 7 5v10l5 5v-5h5v8l6 6v26z" fill="#1a0d0c" stroke="#c0584a" stroke-width="1.6"/><path d="M24 56V44a5 5 0 0 1 10 0v12" fill="#c0584a" opacity=".85"/><circle cx="29" cy="19" r="2.4" fill="#e07a6a"/></svg>';
+  function showBoss() {
+    locs.forEach(function (x) { x.node.classList.remove('sel'); });
+    // Bring the lair into view, clear of the panel.
+    if (lair) { cam.x = (W / 2 - lair.x) * cam.z * 0.8 - Math.min(260, window.innerWidth * 0.15); cam.y = (H / 2 - lair.y) * cam.z * 0.5; apply(); }
+    var done = M.arcs.length > 0 && M.arcs.every(function (a) { return a.status === 'done'; });
+    var standing = (D.bosses || []).filter(function (b) { return b.status === 'alive'; }).length;
+    panel.innerHTML = '<div class="kicker">The end of the road</div><h2>☠ ' + esc(M.boss.name) + '</h2><div class="state" style="color:' + (done ? '#7fb08a' : '#e07a6a') + '">' + (done ? 'Defeated' : 'The big boss') + '</div>' +
+      (M.boss.note ? '<div class="text">' + esc(M.boss.note) + '</div><div class="rule"></div>' : '<div class="rule"></div>') +
+      '<div class="label">Beaten when</div><div class="text">' + esc(M.outcome || 'every arc is conquered') + '</div><div class="rule"></div>' +
+      '<div class="text">' + (standing ? standing + ' mini boss' + (standing === 1 ? '' : 'es') + ' still standing on the road.' : 'No mini bosses standing on the road.') + ' ' + ((D.keys || []).length ? (D.keys.length + ' key' + (D.keys.length === 1 ? '' : 's') + ' on the keyring.') : '') + '</div>';
+  }
   function oddsColor(o) { return o >= 0.65 ? '#7fb08a' : o >= 0.4 ? '#d9b45a' : '#c0584a'; }
   // The best road's odds, and the level the easiest road needs when it's above the party's.
   function riskOf(ms) {
@@ -201,7 +236,11 @@ const TEMPLATE = String.raw`<!doctype html>
     list.forEach(function (ms) { stops.push({ arc: arc, ai: ai, ms: ms, fog: arc.status === 'fog' }); });
     regions.push({ arc: arc, ai: ai, from: first, to: stops.length - 1 });
   });
-  var n = Math.max(stops.length, 1), phase = rnd() * Math.PI;
+  // The big boss waits at the end of the road, one slot past the last land.
+  var lairSlot = M.boss ? 1 : 0;
+  var n = Math.max(stops.length + lairSlot, 1), phase = rnd() * Math.PI;
+  var lair = null;
+  if (M.boss) { var tl = 1; lair = { x: 200 + tl * (W - 400), y: H * 0.56 + Math.sin(tl * Math.PI * 2.1 + phase) * H * 0.2 }; }
   stops.forEach(function (s, i) {
     var t = n === 1 ? 0.5 : i / (n - 1);
     s.x = 200 + t * (W - 400) + (rnd() - 0.5) * 40;
@@ -256,7 +295,11 @@ const TEMPLATE = String.raw`<!doctype html>
   var walked = stops.slice(0, fi >= 0 ? fi + 1 : 1), ahead = stops.slice(Math.max(fi, 0), lastSeen + 1), lost = stops.slice(lastSeen);
   el('path', { d: curve(walked), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '4', 'stroke-opacity': '.75', 'stroke-linecap': 'round' }, svg);
   el('path', { d: curve(ahead), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '3', 'stroke-opacity': '.45', 'stroke-dasharray': '10 12', 'stroke-linecap': 'round' }, svg);
-  el('path', { d: curve(lost), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '2', 'stroke-opacity': '.18', 'stroke-dasharray': '4 14' }, svg);
+  el('path', { d: curve(lair ? lost.concat([lair]) : lost), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '2', 'stroke-opacity': '.18', 'stroke-dasharray': '4 14' }, svg);
+  if (lair) {
+    el('ellipse', { cx: lair.x, cy: lair.y, rx: 230, ry: 140, fill: '#5a1712', opacity: 0.55, filter: 'url(#soft)' }, svg);
+    lair.anchor = el('circle', { cx: lair.x, cy: lair.y, r: 1, fill: 'none' }, svg);
+  }
   el('rect', { width: W, height: H, filter: 'url(#grain)' }, svg);
 
   // Anchors to project overlay icons onto the tilted land.
@@ -284,13 +327,24 @@ const TEMPLATE = String.raw`<!doctype html>
     var icon = s.state === 'reached' ? ICON.seal : ICON.tower.replace('FILL', s.state === 'frontier' ? '#ffffff' : s.state === 'foresight' ? 'none' : '#3a434b').replace('STROKE', s.state === 'foresight' ? '#9aa4ab' : '#0d1014');
     var here = D.quest && D.quest.milestone === s.ms.id;
     var risk = riskOf(s.ms), badges = '';
+    var foes = bossesAt(s.ms.id), alive = foes.filter(function (b) { return b.status === 'alive'; }).length, beaten = foes.length - alive;
+    var held = keysFor(s.ms.id), keyBonus = held.reduce(function (t, k) { return t + k.bonus; }, 0);
     if (s.state !== 'reached' && risk.best !== null) badges += '<span class="badge" style="color:' + oddsColor(risk.best) + '">' + Math.round(risk.best * 100) + '%</span>';
     if (s.state !== 'reached' && risk.needs !== null) badges += '<span class="badge warn" title="Even the easiest road is above the current level">⚠ L' + risk.needs + '</span>';
-    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + icon + '<div class="name">' + esc(s.ms.name) + '</div>' + (badges ? '<div>' + badges + '</div>' : '');
+    if (s.state !== 'reached' && keyBonus) badges += '<span class="badge key">🗝 +' + keyBonus + '</span>';
+    var foeMark = alive ? '<div class="foe alive" title="' + alive + ' mini boss' + (alive === 1 ? '' : 'es') + ' still standing">' + SKULL + (alive > 1 ? '<b>' + alive + '</b>' : '') + '</div>'
+      : beaten ? '<div class="foe beaten" title="Mini boss beaten">' + SKULL + '</div>' : '';
+    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + '<div class="keep">' + icon + foeMark + '</div><div class="name">' + esc(s.ms.name) + '</div>' + (badges ? '<div>' + badges + '</div>' : '');
     d.onclick = function () { select(i); };
     d.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } };
     overlay.appendChild(d); s.node = d; locs.push(s);
   });
+  if (lair) {
+    var ld = document.createElement('div'); ld.className = 'lair'; ld.tabIndex = 0; ld.setAttribute('role', 'button'); ld.setAttribute('aria-label', 'The big boss: ' + M.boss.name);
+    ld.innerHTML = LAIR + '<div class="bossname">☠ ' + esc(M.boss.name) + '</div><div class="bosskick">The big boss</div>';
+    ld.onclick = showBoss; ld.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBoss(); } };
+    overlay.appendChild(ld); lair.node = ld;
+  }
   regions.forEach(function (r) {
     var d = document.createElement('div'); d.className = 'region ' + r.arc.status;
     d.innerHTML = '<div class="chap">Chapter ' + (r.ai + 1) + (r.arc.status === 'next' ? ' · foresight' : r.arc.status === 'done' ? ' · conquered' : r.arc.status === 'fog' ? ' · uncharted' : '') + '</div>' +
@@ -321,6 +375,18 @@ const TEMPLATE = String.raw`<!doctype html>
           (o === null ? '' : '<div class="bar"><i style="width:' + Math.round(o * 100) + '%;background:' + oddsColor(o) + '"></i></div>') +
           (r.boosts && r.boosts.length ? '<div class="boost">' + r.boosts.map(function (b) { return 'Equip ' + esc(b.skill) + ': ' + (b.value > 0 ? '+' : '') + b.value; }).join(' · ') + '</div>' : '') + '</div>';
       });
+      h += '<div class="rule"></div>';
+    }
+    var foes = bossesAt(ms.id);
+    if (foes.length) {
+      h += '<div class="label">Mini bosses</div>';
+      foes.forEach(function (b) { h += '<div class="text">' + (b.status === 'alive' ? '<span style="color:#e07a6a">☠ Standing:</span> ' : '<span style="color:#7fb08a">✓ Beaten:</span> ') + esc(b.name) + (b.note ? '<div class="sub">' + esc(b.note) + '</div>' : '') + '</div>'; });
+      h += '<div class="rule"></div>';
+    }
+    var held = keysFor(ms.id);
+    if (held.length && s.state !== 'reached') {
+      h += '<div class="label">Keys to this door</div>';
+      held.forEach(function (k) { h += '<div class="text"><span style="color:var(--gold)">🗝 +' + k.bonus + '</span> ' + esc(k.name) + (k.finding ? '<div class="sub">' + esc(k.finding) + '</div>' : '') + '</div>'; });
       h += '<div class="rule"></div>';
     }
     if (quests.length) {
@@ -361,6 +427,7 @@ const TEMPLATE = String.raw`<!doctype html>
       if (s.bank) { var sz = 520 * cam.z; s.bank.style.left = x + 'px'; s.bank.style.top = (y - 40 * cam.z) + 'px'; s.bank.style.width = sz + 'px'; s.bank.style.height = sz * 0.7 + 'px'; }
       s.sx = x;
     });
+    if (lair) { var lb = lair.anchor.getBoundingClientRect(); lair.node.style.left = (lb.left + lb.width / 2) + 'px'; lair.node.style.top = (lb.top + lb.height / 2) + 'px'; }
     regions.forEach(function (r) { var b = r.anchor.getBoundingClientRect(); r.node.style.left = (b.left + b.width / 2) + 'px'; r.node.style.top = (b.top + b.height / 2) + 'px'; r.node.style.fontSize = ''; });
     compass.querySelectorAll('.tick').forEach(function (t) { var d = ((Number(t.dataset.deg) - heading + 540) % 360) - 180; t.style.left = (cw / 2 + d * (cw / 180)) + 'px'; t.style.opacity = Math.abs(d) > 85 ? '0' : '1'; });
     cms.forEach(function (m) { var off = (m.s.sx - mid) / window.innerWidth; m.d.style.left = (cw / 2 + off * cw) + 'px'; m.d.style.opacity = Math.abs(off) > 0.5 ? '0' : '1'; });

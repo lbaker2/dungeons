@@ -92,7 +92,25 @@ export type Arc = {
   milestones: Milestone[]
 }
 
-export type CampaignMap = { campaign: string; outcome: string; source: string; arcs: Arc[] }
+// boss: the big boss at the end of the road, known from the start even where the land is fog.
+export type CampaignMap = { campaign: string; outcome: string; source: string; arcs: Arc[]; boss?: { name: string; note: string } }
+
+// A key: something learned or built now that opens a later door more easily.
+// It names the milestones it opens and the evidence it rests on, and adds its
+// bonus to every rated road and planned room behind those doors.
+export type Key = {
+  id: string
+  name: string
+  finding: string
+  opens: string[]
+  bonus: number
+  evidence: string
+  quest: string
+  status: 'held' | 'used'
+}
+
+// A mini boss: a hard problem a quest revealed at a milestone, still standing or beaten.
+export type MiniBoss = { id: string; milestone: string; name: string; status: 'alive' | 'defeated'; quest: string; note: string }
 
 export type Prophecy = { question: string; answer: string }
 
@@ -148,6 +166,9 @@ export type Progress = {
   roundTables: RoundTable[]
   // Every played room with its estimates: the crystal ball's track record.
   calibration?: CalRecord[]
+  // The keyring and the mini bosses, kept with the party across map redraws.
+  keys?: Key[]
+  bosses?: MiniBoss[]
 }
 
 export type QuestKind = 'build' | 'plan'
