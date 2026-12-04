@@ -80,12 +80,15 @@ export type Readiness = { rooms: ReadyRoom[]; ready: boolean; override: string }
 
 export type Route = { name: string; note: string; chosen: boolean; dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }
 
-export type Milestone = { id: string; name: string; check: string; linear: string; status: 'open' | 'reached'; routes: Route[] }
+// lore: the name the map shows, in the campaign's world; name stays the real one, shown beneath.
+export type Milestone = { id: string; name: string; lore?: string; check: string; linear: string; status: 'open' | 'reached'; routes: Route[] }
 
 export type Arc = {
   id: string
   name: string
+  lore?: string
   villain: string
+  villainLore?: string
   // current: planned in full. next: foresight. fog: a name and a rumor. done: behind the party.
   status: 'current' | 'next' | 'fog' | 'done'
   linear: string
@@ -93,7 +96,7 @@ export type Arc = {
 }
 
 // boss: the big boss at the end of the road, known from the start even where the land is fog.
-export type CampaignMap = { campaign: string; outcome: string; source: string; arcs: Arc[]; boss?: { name: string; note: string } }
+export type CampaignMap = { campaign: string; outcome: string; source: string; arcs: Arc[]; boss?: { name: string; note: string; lore?: string } }
 
 // A key: something learned or built now that opens a later door more easily.
 // It names the milestones it opens and the evidence it rests on, and adds its
@@ -110,7 +113,7 @@ export type Key = {
 }
 
 // A mini boss: a hard problem a quest revealed at a milestone, still standing or beaten.
-export type MiniBoss = { id: string; milestone: string; name: string; status: 'alive' | 'defeated'; quest: string; note: string }
+export type MiniBoss = { id: string; milestone: string; name: string; lore?: string; status: 'alive' | 'defeated'; quest: string; note: string }
 
 export type Prophecy = { question: string; answer: string }
 

@@ -14,7 +14,7 @@ export type MapPageData = {
   updated: number
   // The keyring and the mini bosses, by milestone id.
   keys: { id: string; name: string; finding: string; opens: string[]; bonus: number }[]
-  bosses: { id: string; milestone: string; name: string; status: 'alive' | 'defeated'; note: string }[]
+  bosses: { id: string; milestone: string; name: string; lore: string; status: 'alive' | 'defeated'; note: string }[]
 }
 
 const jsonForScript = (v: unknown): string =>
@@ -106,6 +106,12 @@ const TEMPLATE = String.raw`<!doctype html>
   .lair svg { display: block; margin: 0 auto; filter: drop-shadow(0 0 14px rgba(192,88,74,.7)); }
   .lair .bossname { margin-top: 4px; font: 700 15px var(--title); letter-spacing: .14em; text-transform: uppercase; color: #e07a6a; text-shadow: 0 2px 6px #000, 0 0 12px #000; white-space: nowrap; }
   .lair .bosskick { font: 500 11px var(--ui); letter-spacing: .3em; text-transform: uppercase; color: var(--mist); text-shadow: 0 1px 4px #000; }
+  .loc .real { margin-top: 1px; font-size: 11px; letter-spacing: .04em; color: var(--dim); white-space: nowrap; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+  .loc.frontier .real { color: var(--mist); }
+  .region .rreal { margin-top: 2px; font: 500 12px var(--ui); letter-spacing: .2em; text-transform: uppercase; color: var(--mist); text-shadow: 0 1px 4px #000; }
+  .region.fog .rreal { color: #5d676e; text-shadow: none; }
+  .region .vreal { color: var(--dim); }
+  #panel .realname { margin: -2px 0 8px; font-size: 14px; letter-spacing: .06em; color: var(--mist); }
   #panel .sub { font-size: 13px; color: var(--dim); margin: 2px 0 4px 18px; }
   #ring { color: var(--gold) !important; letter-spacing: .08em; }
   .marker { position: absolute; left: 50%; bottom: calc(100% + 2px); transform: translateX(-50%); animation: bob 1.6s ease-in-out infinite; }
@@ -212,7 +218,7 @@ const TEMPLATE = String.raw`<!doctype html>
     if (lair) { cam.x = (W / 2 - lair.x) * cam.z * 0.8 - Math.min(260, window.innerWidth * 0.15); cam.y = (H / 2 - lair.y) * cam.z * 0.5; apply(); }
     var done = M.arcs.length > 0 && M.arcs.every(function (a) { return a.status === 'done'; });
     var standing = (D.bosses || []).filter(function (b) { return b.status === 'alive'; }).length;
-    panel.innerHTML = '<div class="kicker">The end of the road</div><h2>☠ ' + esc(M.boss.name) + '</h2><div class="state" style="color:' + (done ? '#7fb08a' : '#e07a6a') + '">' + (done ? 'Defeated' : 'The big boss') + '</div>' +
+    panel.innerHTML = '<div class="kicker">The end of the road</div><h2>☠ ' + esc(M.boss.lore || M.boss.name) + '</h2>' + (M.boss.lore ? '<div class="realname">' + esc(M.boss.name) + '</div>' : '') + '<div class="state" style="color:' + (done ? '#7fb08a' : '#e07a6a') + '">' + (done ? 'Defeated' : 'The big boss') + '</div>' +
       (M.boss.note ? '<div class="text">' + esc(M.boss.note) + '</div><div class="rule"></div>' : '<div class="rule"></div>') +
       '<div class="label">Beaten when</div><div class="text">' + esc(M.outcome || 'every arc is conquered') + '</div><div class="rule"></div>' +
       '<div class="text">' + (standing ? standing + ' mini boss' + (standing === 1 ? '' : 'es') + ' still standing on the road.' : 'No mini bosses standing on the road.') + ' ' + ((D.keys || []).length ? (D.keys.length + ' key' + (D.keys.length === 1 ? '' : 's') + ' on the keyring.') : '') + '</div>';
@@ -334,21 +340,22 @@ const TEMPLATE = String.raw`<!doctype html>
     if (s.state !== 'reached' && keyBonus) badges += '<span class="badge key">🗝 +' + keyBonus + '</span>';
     var foeMark = alive ? '<div class="foe alive" title="' + alive + ' mini boss' + (alive === 1 ? '' : 'es') + ' still standing">' + SKULL + (alive > 1 ? '<b>' + alive + '</b>' : '') + '</div>'
       : beaten ? '<div class="foe beaten" title="Mini boss beaten">' + SKULL + '</div>' : '';
-    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + '<div class="keep">' + icon + foeMark + '</div><div class="name">' + esc(s.ms.name) + '</div>' + (badges ? '<div>' + badges + '</div>' : '');
+    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + '<div class="keep">' + icon + foeMark + '</div><div class="name">' + esc(s.ms.lore || s.ms.name) + '</div>' + (s.ms.lore ? '<div class="real">' + esc(s.ms.name) + '</div>' : '') + (badges ? '<div>' + badges + '</div>' : '');
     d.onclick = function () { select(i); };
     d.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } };
     overlay.appendChild(d); s.node = d; locs.push(s);
   });
   if (lair) {
     var ld = document.createElement('div'); ld.className = 'lair'; ld.tabIndex = 0; ld.setAttribute('role', 'button'); ld.setAttribute('aria-label', 'The big boss: ' + M.boss.name);
-    ld.innerHTML = LAIR + '<div class="bossname">☠ ' + esc(M.boss.name) + '</div><div class="bosskick">The big boss</div>';
+    ld.innerHTML = LAIR + '<div class="bossname">☠ ' + esc(M.boss.lore || M.boss.name) + '</div><div class="bosskick">The big boss' + (M.boss.lore ? ' · ' + esc(M.boss.name) : '') + '</div>';
     ld.onclick = showBoss; ld.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBoss(); } };
     overlay.appendChild(ld); lair.node = ld;
   }
   regions.forEach(function (r) {
     var d = document.createElement('div'); d.className = 'region ' + r.arc.status;
     d.innerHTML = '<div class="chap">Chapter ' + (r.ai + 1) + (r.arc.status === 'next' ? ' · foresight' : r.arc.status === 'done' ? ' · conquered' : r.arc.status === 'fog' ? ' · uncharted' : '') + '</div>' +
-      '<div class="rname">' + esc(r.arc.name) + '</div>' + (r.arc.villain ? '<div class="villain">☠ ' + esc(r.arc.villain) + (r.arc.status === 'fog' ? ' (rumored)' : '') + '</div>' : '');
+      '<div class="rname">' + esc(r.arc.lore || r.arc.name) + '</div>' + (r.arc.lore ? '<div class="rreal">' + esc(r.arc.name) + '</div>' : '') +
+      (r.arc.villain ? '<div class="villain">☠ ' + esc(r.arc.villainLore || r.arc.villain) + (r.arc.status === 'fog' ? ' (rumored)' : '') + (r.arc.villainLore ? '<span class="vreal"> · ' + esc(r.arc.villain) + '</span>' : '') + '</div>' : '');
     overlay.appendChild(d); r.node = d;
   });
   // Drifting cloud wisps over everything.
@@ -362,7 +369,7 @@ const TEMPLATE = String.raw`<!doctype html>
     store.set('dnd-map-sel', String(i));
     var ms = s.ms, quests = D.history.filter(function (q) { return q.milestone === ms.id; });
     var stateText = { reached: '<span style="color:#7fb08a">Cleared</span>', frontier: '<span style="color:var(--gold)">Next objective</span>', ahead: 'Undiscovered', foresight: 'Foresight · not rated' }[s.state];
-    var h = '<div class="kicker">Chapter ' + (s.ai + 1) + ' · ' + esc(s.arc.name) + '</div><h2>' + esc(ms.name) + '</h2><div class="state">' + stateText + '</div>';
+    var h = '<div class="kicker">Chapter ' + (s.ai + 1) + ' · ' + esc(s.arc.lore || s.arc.name) + '</div><h2>' + esc(ms.lore || ms.name) + '</h2>' + (ms.lore ? '<div class="realname">' + esc(ms.name) + '</div>' : '') + '<div class="state">' + stateText + '</div>';
     if (D.quest && D.quest.milestone === ms.id) h += '<div class="label">Quest underway</div><div class="quest">' + esc(D.quest.name) + (D.quest.dc ? ' · DC ' + D.quest.dc : '') + (D.quest.stage ? ' · ' + esc(D.quest.stage) : '') + '</div><div class="rule"></div>';
     if (ms.check) h += '<div class="label">Won when</div><div class="text">' + esc(ms.check) + '</div><div class="rule"></div>';
     var risk = riskOf(ms);
@@ -380,7 +387,7 @@ const TEMPLATE = String.raw`<!doctype html>
     var foes = bossesAt(ms.id);
     if (foes.length) {
       h += '<div class="label">Mini bosses</div>';
-      foes.forEach(function (b) { h += '<div class="text">' + (b.status === 'alive' ? '<span style="color:#e07a6a">☠ Standing:</span> ' : '<span style="color:#7fb08a">✓ Beaten:</span> ') + esc(b.name) + (b.note ? '<div class="sub">' + esc(b.note) + '</div>' : '') + '</div>'; });
+      foes.forEach(function (b) { h += '<div class="text">' + (b.status === 'alive' ? '<span style="color:#e07a6a">☠ Standing:</span> ' : '<span style="color:#7fb08a">✓ Beaten:</span> ') + esc(b.lore || b.name) + (b.lore ? '<span style="color:var(--dim)"> · ' + esc(b.name) + '</span>' : '') + (b.note ? '<div class="sub">' + esc(b.note) + '</div>' : '') + '</div>'; });
       h += '<div class="rule"></div>';
     }
     var held = keysFor(ms.id);

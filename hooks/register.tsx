@@ -494,7 +494,7 @@ async function writeMapFile($: EngineInterface): Promise<void> {
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
     updated: await $.clock.now(),
     keys: (prog.keys ?? []).filter(k => k.status === 'held').map(k => ({ id: k.id, name: k.name, finding: k.finding, opens: k.opens, bonus: k.bonus })),
-    bosses: (prog.bosses ?? []).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, status: b.status, note: b.note })),
+    bosses: (prog.bosses ?? []).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, lore: b.lore ?? '', status: b.status, note: b.note })),
   }
   try {
     await $.fs.write(MAP_FILE, renderMapHtml(data))
@@ -936,6 +936,7 @@ export const register: Register = (on, options) => {
           id: { type: 'string', description: 'The mini boss id, to update one already marked.' },
           milestone: { type: 'string', description: 'The milestone id on the map where it stands.' },
           name: { type: 'string', description: 'What it is, in a few words.' },
+          lore: { type: 'string', description: 'Its name in the campaign\'s world, such as "the Replay Revenant" for webhook replay attacks.' },
           status: { type: 'string', enum: ['alive', 'defeated'] },
           note: { type: 'string', description: 'One line: what makes it hard, or how it was beaten.' },
         },
@@ -977,6 +978,7 @@ export const register: Register = (on, options) => {
           source: { type: 'string', description: 'The Linear initiative it came from: its name, key or URL.' },
           boss: { type: 'string', description: 'The big boss at the end of the road: the hardest thing standing between the party and the outcome, known from the start even if its land is still fog.' },
           bossNote: { type: 'string', description: 'One line on why it is the big boss.' },
+          bossLore: { type: 'string', description: 'The big boss as a figure of the campaign\'s world.' },
           arcs: {
             type: 'array',
             items: {
@@ -984,7 +986,9 @@ export const register: Register = (on, options) => {
               properties: {
                 id: { type: 'string', description: 'Short stable id, such as a1.' },
                 name: { type: 'string' },
+                lore: { type: 'string', description: "The name the map shows, in the campaign's world, with the real name beneath it: two to five words that hint at the real thing." },
                 villain: { type: 'string', description: 'The problem that makes this arc hard.' },
+                villainLore: { type: 'string', description: 'The villain as a figure of the campaign\'s world, such as "the Wraith of Doubt" for trust.' },
                 status: { type: 'string', enum: ['current', 'next', 'fog', 'done'] },
                 linear: { type: 'string', description: 'The Linear project.' },
                 milestones: {
@@ -994,6 +998,7 @@ export const register: Register = (on, options) => {
                     properties: {
                       id: { type: 'string', description: 'Short stable id, such as m1.' },
                       name: { type: 'string' },
+                      lore: { type: 'string', description: "The name the map shows, in the campaign's world, with the real name beneath it: two to five words that hint at the real thing." },
                       check: { type: 'string', description: 'How you\'ll know it\'s reached: a state of the world you can verify.' },
                       linear: { type: 'string', description: 'The Linear project milestone.' },
                       routes: {
@@ -1971,7 +1976,8 @@ export const register: Register = (on, options) => {
     if (!name) return { result: 'Name the mini boss: what the quest revealed, in a few words.' }
     let n = 1
     while (bosses.some(b => b.id === `b${n}`)) n += 1
-    const boss: MiniBoss = { id: `b${n}`, milestone: ms.id, name, status, quest: c?.quest ?? '', note }
+    const bossLore = str(a.lore, 80)
+    const boss: MiniBoss = { id: `b${n}`, milestone: ms.id, name, ...(bossLore ? { lore: bossLore } : {}), status, quest: c?.quest ?? '', note }
     await update($, progress, p => ({ ...p, bosses: [...(p.bosses ?? []), boss] }))
     openPane($)
     await log($, 'Party', 'map', `${status === 'alive' ? 'revealed' : 'revealed and beat'} the mini boss **${name}** at ${ms.name}${note ? `: ${note}` : ''}`)
@@ -2089,9 +2095,12 @@ export const register: Register = (on, options) => {
                       }
                       return route
                     })
+                  const oldMs = before?.arcs.flatMap(arc => arc.milestones).find(o => o.id === id)
+                  const msLore = str(m.lore, 80) || oldMs?.lore || ''
                   return {
                     id,
                     name: str(m.name, 120) || id,
+                    ...(msLore ? { lore: msLore } : {}),
                     check: str(m.check, 240),
                     linear: str(m.linear, 160),
                     status: reachedBefore.has(id) ? 'reached' : 'open',
@@ -2102,10 +2111,16 @@ export const register: Register = (on, options) => {
         if (status === 'next' && rawMilestones.some(m => typeof m === 'object' && m !== null && Array.isArray((m as Record<string, unknown>).routes) && ((m as Record<string, unknown>).routes as unknown[]).some(r => typeof r === 'object' && r !== null && typeof (r as Record<string, unknown>).dc === 'number'))) {
           warnings.push(`${name} is in foresight: its routes are sketched, not rated. Rate them when it becomes the current arc.`)
         }
+        const arcId = str(x.id, 20) || `a${i + 1}`
+        const oldArc = before?.arcs.find(o => o.id === arcId)
+        const arcLore = str(x.lore, 80) || oldArc?.lore || ''
+        const villainLore = str(x.villainLore, 80) || oldArc?.villainLore || ''
         return {
-          id: str(x.id, 20) || `a${i + 1}`,
+          id: arcId,
           name,
+          ...(arcLore ? { lore: arcLore } : {}),
           villain: str(x.villain, 120),
+          ...(villainLore ? { villainLore } : {}),
           status,
           linear: str(x.linear, 160),
           milestones,
@@ -2118,7 +2133,11 @@ export const register: Register = (on, options) => {
       outcome: str(a.outcome, 300),
       source: str(a.source, 200),
       arcs,
-      ...(bossName ? { boss: { name: bossName, note: str(a.bossNote, 240) } } : before?.boss ? { boss: before.boss } : {}),
+      ...(bossName
+        ? { boss: { name: bossName, note: str(a.bossNote, 240), ...((str(a.bossLore, 80) || before?.boss?.lore) ? { lore: str(a.bossLore, 80) || before?.boss?.lore } : {}) } }
+        : before?.boss
+          ? { boss: before.boss }
+          : {}),
     }
     await update($, campaignMap, () => map)
     openPane($)
@@ -2417,12 +2436,12 @@ export const register: Register = (on, options) => {
                 dimColor={a.status === 'next' && i !== idx}
                 underline={i === idx}
               >
-                {a.status === 'done' ? '⚑' : a.status === 'current' ? '◉' : '◌'} {short(a.name, nameLen)}
+                {a.status === 'done' ? '⚑' : a.status === 'current' ? '◉' : '◌'} {short(a.lore || a.name, nameLen)}
               </Text>
             </Text>
           ))}
           {fogCount > 0 && <Text dimColor>{narrow ? ` ┄ ░${fogCount}` : ` ┄ ░░ ${fogCount} in fog`}</Text>}
-          {map.boss && <Text color="error">{` ┄ ☠ ${short(map.boss.name, nameLen)}`}</Text>}
+          {map.boss && <Text color="error">{` ┄ ☠ ${short(map.boss.lore || map.boss.name, nameLen)}`}</Text>}
         </Text>
       )
 
@@ -2439,15 +2458,17 @@ export const register: Register = (on, options) => {
             <Box flexDirection="column">
               <Text wrap="truncate-end">
                 <Text dimColor>{chapterOf(idx)} · </Text>
-                <Text bold color={tone} dimColor={isFog}>{arc.name}</Text>
+                <Text bold color={tone} dimColor={isFog}>{arc.lore || arc.name}</Text>
               </Text>
               <Text dimColor wrap="truncate-end">
+                {arc.lore ? `${arc.name} · ` : ''}
                 {ribbon}
                 {arc.milestones.length > 0 && !isFog ? ` · ${reached}/${arc.milestones.length} milestones` : ''}
               </Text>
               {arc.villain !== '' && (
                 <Text wrap="wrap">
-                  <Text color="error" dimColor={isFog}>☠ {arc.villain}</Text>
+                  <Text color="error" dimColor={isFog}>☠ {arc.villainLore || arc.villain}</Text>
+                  {arc.villainLore && <Text dimColor> · {arc.villain}</Text>}
                   {isFog && <Text dimColor> (rumored)</Text>}
                 </Text>
               )}
@@ -2475,8 +2496,9 @@ export const register: Register = (on, options) => {
                     <Box flexDirection="column">
                       <Text wrap="truncate-end">
                         <Text color={done ? 'success' : isFrontier ? 'claude' : undefined} dimColor={!done && !isFrontier} bold={isFrontier}>
-                          {done ? '✓' : isFrontier ? '◉' : '◇'} {ms.name}
+                          {done ? '✓' : isFrontier ? '◉' : '◇'} {ms.lore || ms.name}
                         </Text>
+                        {ms.lore && !narrow && <Text dimColor>{` · ${ms.name}`}</Text>}
                         {!done && best !== null && (
                           <Text color={best >= 0.65 ? 'success' : best >= 0.4 ? 'warning' : 'error'}>{`  ${pct(best)}`}</Text>
                         )}
@@ -2505,7 +2527,8 @@ export const register: Register = (on, options) => {
                           .map(b => (
                             <Text wrap="truncate-end">
                               <Text dimColor>{rail}</Text>
-                              <Text color="error">☠ {b.name}</Text>
+                              <Text color="error">☠ {b.lore || b.name}</Text>
+                              {b.lore && <Text dimColor> · {b.name}</Text>}
                               <Text dimColor> · still standing</Text>
                             </Text>
                           ))}

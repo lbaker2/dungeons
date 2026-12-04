@@ -750,3 +750,23 @@ test('keys open later doors, mini bosses stand until beaten, and the big boss wa
   expect(String(ring.result)).toMatch(/The keyring is empty/)
   await ui.unmount()
 })
+
+test('lore names show on the map with the real names beneath, and survive a redraw', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const arcs = (withLore: boolean) => [
+    { id: 'a1', name: 'Money moves', ...(withLore ? { lore: 'The Coin Coast', villainLore: 'the Wraith of Doubt' } : {}), villain: 'Trust', status: 'current',
+      milestones: [{ id: 'm1', name: 'First paid invoice', ...(withLore ? { lore: 'The Toll Gate of First Coin' } : {}), routes: [{ name: 'Hosted checkout', dc: 10 }] }] },
+  ]
+  await $.tool.call({ tool: 'mcp__dungeons__map_update', campaign: 'Billing', boss: 'Enterprise procurement', bossLore: 'The Procurement Hydra', arcs: arcs(true) } as never)
+  // Redrawn without the names: they carry over.
+  await $.tool.call({ tool: 'mcp__dungeons__map_update', campaign: 'Billing', arcs: arcs(false) } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-map' })
+  expect(await ui.find({ type: 'Text', text: /The Toll Gate of First Coin/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: / · First paid invoice/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /The Coin Coast/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /☠ the Wraith of Doubt/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /☠ The Procurement/ })).toBeTruthy()
+  await ui.unmount()
+})

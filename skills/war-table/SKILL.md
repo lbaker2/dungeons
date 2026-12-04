@@ -20,6 +20,17 @@ The map has one arc in full, one in foresight and the rest in fog, so read Linea
 - **Reading limits.** The initiative and its list of projects. For the **current** arc: the project and its milestones. For the **next** arc: the project's milestones only. For **fog** arcs: the name from the project list, nothing else. **Never list issues** at the war table: issues are quests, and they're read one at a time in the tavern. No comments, no documents, no updates. When a list tool has a limit, set it; when it pages, stop at the first page unless the arc you need is missing.
 - **If you read Linear yourself** (no Cartographer available), keep to the same limits, one call at a time.
 
+## Naming the land
+
+Every arc, milestone, villain and boss gets a name from the campaign's world (`lore`, `villainLore`, `bossLore`). The map shows that name, with the real one beneath it, so nobody has to decode anything. Keep these rules:
+
+- **Hint at the real thing.** Money is a mint, a toll or a counting house; auth is a gate or a warden; a data migration is a river crossing; performance is a long climb; a third-party API is a foreign court. Someone who knows the project should smile and recognize it.
+- **One world per campaign.** Pick a setting from the campaign's subject in session zero (a trading coast for billing, a frozen north for infrastructure) and name everything from it, so the map reads as one place.
+- **Two to five words.** "The Toll Gate of First Coin", not a sentence.
+- **Villains and bosses are figures.** Trust becomes "the Wraith of Doubt"; a customer with impossible terms becomes "the Procurement Hydra".
+- **Original only.** Never borrow names, places or characters from games, books or films.
+- **Stable.** Names carry over when the map is redrawn; leave `lore` out to keep one. Rename only when the player asks, and use any names the player gives.
+
 ## Session zero: draw the map
 
 1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. The initiative is the **campaign**. Read it within the limits above, through the Cartographer.
