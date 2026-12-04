@@ -1,24 +1,30 @@
 ---
 name: round-table
-description: The Round Table of a Dungeons & Deployments campaign. After every quest, won or lost, each seat says one thing, the Bard turns it into proposed skill changes, and the player decides. Use after quest_result, and to write the retro for a failed attempt.
+description: The Round Table of a Dungeons & Deployments campaign. After every quest, won or lost, the Bard opens with a limerick, each seat says what worked and what hurt, the Bard turns it into proposed skill changes, and the player decides. Use after quest_result, and to write the retro for a failed attempt.
 ---
 
 # The Round Table
 
 The retro as a ritual. Hold it after every quest, won or lost. After a failed attempt it **is** the retro: hold it before `quest_result` and pass what it concludes as the `retro`.
 
+## The Bard raises a glass
+
+The table opens with the Bard's **limerick**: five lines, AABBA, toasting the best moment of the quest. A lost quest has one too: the room that fell first, the bug the Cleric caught, the retreat that saved the save point. Keep it kind and about the work; it never mocks the player or a person outside the party. Read it to the player before anyone else speaks.
+
 ## Who sits where
 
-Each seat speaks **once**, one or two sentences, about its own part of the quest. Take each line from that member's report and the ledger (`.dungeons/ledger.md`); dispatch a member again only if its line isn't there.
+Each seat speaks **once** and says two things about its own part of the quest, a sentence each: **what worked**, then **what hurt**. Wins first, so the good calls get named before the critique. Take each line from that member's report and the ledger (`.dungeons/ledger.md`); dispatch a member again only if its lines aren't there.
 
-| Seat | Says |
-|---|---|
-| Fighter | Where the equipped skills slowed the build or misled it. |
-| Cleric | What broke, and which skill should have prevented it. |
-| Paladin | What the lenses caught that a skill should have caught earlier. |
-| Boss | The finding that hurt most. |
-| Hermit | One question about what the party keeps getting wrong (level 2 and up: dispatch dungeons:hermit with the ledger). |
-| Bard | Records it all and writes the proposals. |
+| Seat | What worked | What hurt |
+|---|---|---|
+| Fighter | A skill or enchantment that carried a room. | Where the equipped skills slowed the build or misled it. |
+| Cleric | What the tests caught in time. | What broke, and which skill should have prevented it. |
+| Paladin | Where the code already held up under the lenses. | What the lenses caught that a skill should have caught earlier. |
+| Boss | The part it couldn't break. | The finding that hurt most. |
+| Hermit | (level 2 and up: dispatch dungeons:hermit with the ledger) | One question about what the party keeps getting wrong. |
+| Bard | Writes the limerick, records it all and writes the proposals. | |
+
+What worked counts too: a skill that carried a room is already earning attunement, and a tactic worth repeating can become a key (`keyring`) or a line added to the skill that made it work.
 
 Seat only the members who took part. The player sits at the head of the table and speaks last, if they want to.
 
@@ -26,7 +32,7 @@ Seat only the members who took part. The player sits at the head of the table an
 
 The Bard turns the lines into **proposals**, each a change to one skill: what to add, fix or cut, in a sentence. Name a new skill to forge when no existing skill fits (dungeons:forge-buff). Flagged skills in the Vault get a proposal or are retired.
 
-Put each proposal to the player for a yes or no. Then record the table once with `round_table`: the `seats`, and the `proposals` with `approved` or `declined`.
+Put each proposal to the player for a yes or no. Then record the table once with `round_table`: the `opening` limerick, the `seats` (each with `worked` and `says`), and the `proposals` with `approved` or `declined`.
 
 ## Then
 

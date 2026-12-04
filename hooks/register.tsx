@@ -773,16 +773,21 @@ export const register: Register = (on, options) => {
       title: 'Round Table',
       isDeferred: false,
       description:
-        'Record the Round Table held after a quest or a failed attempt: one line from each seat (Fighter, Cleric, Paladin, Boss, Hermit, Bard, or whoever took part) and the skill changes it proposes, with the player\'s decision on each. ' +
+        'Record the Round Table held after a quest or a failed attempt. The Bard opens with a limerick toasting the quest\'s best moment; then each seat that took part (Fighter, Cleric, Paladin, Boss, Hermit, Bard) says one thing that worked and one thing that hurt; then the skill changes it proposes, with the player\'s decision on each. ' +
         'Each line lands in the ledger and on the table. Forge the approved changes afterwards with the forge tool.',
       inputSchema: {
         type: 'object',
         properties: {
+          opening: { type: 'string', description: 'The Bard\'s limerick: five lines (AABBA) toasting the best moment of this quest, even a lost one. Lines separated by newlines.' },
           seats: {
             type: 'array',
             items: {
               type: 'object',
-              properties: { seat: { type: 'string' }, says: { type: 'string' } },
+              properties: {
+                seat: { type: 'string' },
+                worked: { type: 'string', description: 'One thing that worked, from this seat: a skill that carried a room, a call that paid off.' },
+                says: { type: 'string', description: 'One thing that hurt, from this seat.' },
+              },
               required: ['seat', 'says'],
             },
           },
@@ -1733,8 +1738,11 @@ export const register: Register = (on, options) => {
     const c = await read($, campaign)
     const seats: Seat[] = (Array.isArray(a.seats) ? a.seats : [])
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
-      .map(x => ({ seat: titleCase(classKey(str(x.seat, 40) || 'Seat')), says: str(x.says, 300) }))
-      .filter(x => x.says)
+      .map(x => {
+        const worked = str(x.worked, 300)
+        return { seat: titleCase(classKey(str(x.seat, 40) || 'Seat')), says: str(x.says, 300), ...(worked ? { worked } : {}) }
+      })
+      .filter(x => x.says || x.worked)
       .slice(0, 12)
     const proposals: Proposal[] = (Array.isArray(a.proposals) ? a.proposals : [])
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
@@ -1747,22 +1755,35 @@ export const register: Register = (on, options) => {
       .slice(0, 12)
     const prog = await read($, progress)
     const last = prog.history.at(-1)
+    const opening = str(a.opening, 500)
+      .split('\n')
+      .map(l => l.trim())
+      .filter(Boolean)
+      .slice(0, 6)
+      .join('\n')
     const table: RoundTable = {
       quest: c?.quest ?? last?.quest ?? '',
       outcome: last?.outcome ?? 'in progress',
+      ...(opening ? { opening } : {}),
       seats,
       proposals,
     }
     await update($, progress, p => ({ ...p, roundTables: [...p.roundTables, table].slice(-10) }))
     openPane($)
     await log($, 'Round Table', 'table', `convened after **${table.quest || 'the quest'}** (${table.outcome})`)
-    for (const s of seats) await log($, s.seat, 'table', `at the Round Table: “${s.says}”`)
+    if (opening) await log($, 'Bard', 'table', `raised a glass to open the Round Table:\n> ${opening.split('\n').join('\n> ')}`)
+    for (const s of seats) {
+      if (s.worked) await log($, s.seat, 'table', `at the Round Table, what worked: “${s.worked}”`)
+      if (s.says) await log($, s.seat, 'table', `at the Round Table, what hurt: “${s.says}”`)
+    }
     for (const pr of proposals) await log($, 'Round Table', 'table', `${pr.status}: ${pr.skill}, ${pr.change}`)
     const approved = proposals.filter(p => p.status === 'approved')
     const open = proposals.filter(p => p.status === 'proposed')
     return {
       result: [
         `The Round Table is recorded: ${seats.length} seats spoke, ${proposals.length} changes proposed.`,
+        opening ? '' : 'No opening this time: the Bard opens the next one with a limerick toasting the quest\'s best moment.',
+        seats.some(x => !x.worked) ? `Seats with nothing that worked: ${seats.filter(x => !x.worked).map(x => x.seat).join(', ')}. Every seat names one win, even on a lost quest.` : '',
         open.length ? `Put these to the player for a yes or no: ${open.map(p => `${p.skill} (${p.change})`).join('; ')}.` : '',
         approved.length
           ? `Approved: edit each skill's SKILL.md, then call forge for it: ${approved.map(p => p.skill).join(', ')}.`
@@ -3031,9 +3052,16 @@ export const register: Register = (on, options) => {
           {prog.roundTables.length > 0 && (
             <Box flexDirection="column">
               <Text bold>Last Round Table</Text>
+              {(prog.roundTables.at(-1)?.opening ?? '').split('\n').filter(Boolean).map(l => (
+                <Text italic color="warning" wrap="wrap">  🍺 {l}</Text>
+              ))}
               {(prog.roundTables.at(-1)?.seats ?? []).map(st => (
                 <Text wrap="wrap">
-                  <Text color="claude">{st.seat}</Text> <Text italic>“{st.says}”</Text>
+                  <Text color="claude">{st.seat}</Text>
+                  {st.worked ? <Text color="success"> ✓ </Text> : null}
+                  {st.worked ? <Text italic>“{st.worked}”</Text> : null}
+                  {st.says ? <Text color="error"> ✕ </Text> : null}
+                  {st.says ? <Text italic>“{st.says}”</Text> : null}
                 </Text>
               ))}
               {(prog.roundTables.at(-1)?.proposals ?? []).map(pr => (

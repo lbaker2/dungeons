@@ -173,11 +173,13 @@ export type SkillRecord = {
   verdict?: string
 }
 
-export type Seat = { seat: string; says: string }
+// Each seat says what worked and what hurt: says is the hurt, worked the glory.
+export type Seat = { seat: string; says: string; worked?: string }
 
 export type Proposal = { skill: string; change: string; status: 'proposed' | 'approved' | 'declined' | 'forged' }
 
-export type RoundTable = { quest: string; outcome: string; seats: Seat[]; proposals: Proposal[] }
+// opening: the Bard's limerick, a toast to the quest's best moment before the critique.
+export type RoundTable = { quest: string; outcome: string; opening?: string; seats: Seat[]; proposals: Proposal[] }
 
 export type QuestRecord = {
   quest: string

@@ -302,13 +302,15 @@ test('the Round Table proposes, the forge reforges, and a win tempers the skill 
 
   const table = await $.tool.call({
     tool: 'mcp__dungeons__round_table',
+    opening: 'A Fighter who cleared every room\nSwept the flaky export to its doom\nIt passed every test\nThen the Boss did the rest\nWith a file that made memory go boom',
     seats: [
-      { seat: 'Fighter', says: 'The csv-export skill never mentioned streaming, so I loaded everything into memory.' },
+      { seat: 'Fighter', worked: 'Committing after each room made the bisect quick.', says: 'The csv-export skill never mentioned streaming, so I loaded everything into memory.' },
       { seat: 'Boss', says: 'A 2 GB export would take the worker down.' },
     ],
     proposals: [{ skill: 'csv-export', change: 'Teach streaming exports with backpressure.', status: 'approved' }],
   } as never)
   expect(String(table.result)).toMatch(/Approved: edit each skill's SKILL.md, then call forge for it: csv-export/)
+  expect(String(table.result)).toMatch(/Seats with nothing that worked: Boss/)
 
   const forged = await $.tool.call({ tool: 'mcp__dungeons__forge', name: 'csv-export', change: 'Added streaming with backpressure.' } as never)
   expect(String(forged.result)).toMatch(/reforged and tempering/)
@@ -320,6 +322,8 @@ test('the Round Table proposes, the forge reforges, and a win tempers the skill 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'tab-vault' })
   expect(await ui.find({ type: 'Text', text: /A 2 GB export would take the worker down/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /🍺 A Fighter who cleared every room/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Committing after each room made the bisect quick/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /⚒ forged/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^ \+1$/ })).toBeTruthy()
   await ui.unmount()

@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.4.1 (2026-12-04)
+
+**Changed**
+- **A Round Table that celebrates too.** The Bard opens every table with a limerick toasting the quest's best moment, won or lost, and each seat now says one thing that worked before one thing that hurt. The Vault shows both, and the ledger keeps the limerick.
+
 ## 0.4.0 (2026-12-04)
 
 **New**
