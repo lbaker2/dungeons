@@ -2,7 +2,7 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
-## Unreleased
+## 0.3.1 (2026-12-03)
 
 **Changed**
 - **One keep per project** on the illustrated map. Each arc (a Linear project) is now a single keep on its own patch of land, laid out across the map with the road winding back and forth between them, instead of every milestone strung along one long line. The keep's label shows the chapter, its lore and real names, the villain, milestones cleared, the next milestone's odds, ⚠ when it's above the party's level, keys and mini bosses still standing.

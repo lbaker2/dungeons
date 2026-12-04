@@ -58,7 +58,7 @@ No API key goes into the plugin for Claude itself: it runs on your Claude Code s
 
 ### The illustrated map, and sharing it
 
-`/dungeon-map` opens the campaign as an illustrated map in your browser: a misty landscape in perspective, keeps for milestones with each one's best odds, ⚠ where even the easiest road is above the party's level, cloud banks over the arcs still in fog, and a panel with each milestone's roads. It's written to `.dungeons/map.html` and redraws as the campaign moves.
+`/dungeon-map` opens the campaign as an illustrated map in your browser: a misty landscape in perspective with one keep per project, the road winding between them, each keep's milestones cleared and the next one's odds, ⚠ where even the easiest road is above the party's level, and cloud banks over the projects still in fog. Click a keep to list its milestones, and a milestone to see its roads, foes and keys. It's written to `.dungeons/map.html` and redraws as the campaign moves.
 
 To let other people watch, ask Claude to **share the map** (`/dungeons:share-map`). It publishes the map as a Claude artifact, private until you share it from its Share menu, and pushes the campaign to it after each milestone and quest result; every open copy redraws on its own. Sharing needs Claude's artifact tools, which the Claude app has; from a terminal session, ask Claude in the app (with your computer linked) to share it. The shared map leaves out quest retros and loadouts, but it does show your project, milestone and quest names.
 
