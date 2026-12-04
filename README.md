@@ -50,6 +50,14 @@ No API key goes into the plugin for Claude itself: it runs on your Claude Code s
 
 5. **Play.** `/dungeons:war-table` to draw the campaign map from a Linear initiative, or `/dungeons:campaign` with a quest.
 
+### Updating
+
+```
+claude plugin update dungeons
+```
+
+Then start a new session. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
 ### Jev for the crystal ball
 
 [Jev](https://flaviocopes.com/jev-api-key/) is TypeSafe's classification model. The plugin calls TypeSafe's API (`https://api.typesafe.ai/v1/systemone`, model `jev-latest`) with a TypeSafe API key from [console.typesafe.ai/keys](https://console.typesafe.ai/keys).
