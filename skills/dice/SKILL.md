@@ -53,3 +53,7 @@ Each modifier needs a short label the player can read. Typical values:
 - Roll before acting, never after, and never re-roll a result you don't like.
 - Don't shade DCs or invent modifiers to make a plan look better. Honest dice are the point.
 - Use `scry_paths` to show the odds of several paths without rolling, when the player has a choice to make.
+
+## What a roll is for
+
+Pass `for` on `roll_check` when the roll isn't the quest's own work: `identify` (a save on found loot), `forge` (checking a reforged skill), `round-table`, or `side` for anything else. Side rolls show on the table and in the ledger, but they never count toward the quest's retreats and never send the party back to a save point. Leave `for` out for the quest's own rooms, paths and saves.

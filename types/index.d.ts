@@ -18,6 +18,10 @@ export type Campaign = {
   fog: FogTile[]
   savePoint: string
   retreats: number
+  // A quest roll called a retreat that the DM hasn't recorded yet, so recording it doesn't count twice.
+  pendingRetreat: boolean
+  // build: the crawl builds the rooms. plan: the crawl writes and files a plan; its tickets are built in later quests.
+  questKind: QuestKind
   oracleVisits: number
   prophecies: Prophecy[]
   hermitQuestions: string[]
@@ -144,8 +148,14 @@ export type Progress = {
   calibration?: CalRecord[]
 }
 
+export type QuestKind = 'build' | 'plan'
+
+// What a roll is for. Only the quest's own rolls count toward its retreats.
+export type RollFor = 'quest' | 'identify' | 'forge' | 'round-table' | 'side'
+
 export type Roll = {
   id: string
+  for?: RollFor
   action: string
   roller: string
   dc: number

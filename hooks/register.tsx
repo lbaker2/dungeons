@@ -17,6 +17,8 @@ import type {
   Path,
   PlannedRoom,
   Progress,
+  QuestKind,
+  RollFor,
   Reading,
   Proposal,
   ReadyRoom,
@@ -55,7 +57,7 @@ import {
 // an earlier version stored, which outlives a reload.
 // ---------------------------------------------------------------------------
 
-const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-8' })
+const campaign = atom({ plugin: 'dungeons', key: 'campaign' } as const, null, { shape: 'campaign-9' })
 const rolls = atom({ plugin: 'dungeons', key: 'rolls' } as const, [], { shape: 'rolls-1' })
 const paths = atom({ plugin: 'dungeons', key: 'paths' } as const, [], { shape: 'paths-1' })
 const ledger = atom({ plugin: 'dungeons', key: 'ledger' } as const, [], { shape: 'ledger-1' })
@@ -81,6 +83,14 @@ let jevTokenCache = ''
 const jevReady = (): boolean => jev.token !== '' || jev.tokenCommand !== ''
 const BALL_FALLBACK = `${'dungeons'}:crystal-ball`
 const CALIBRATION_FILE = '.dungeons/calibration.jsonl'
+
+const ROLL_FOR: RollFor[] = ['quest', 'identify', 'forge', 'round-table', 'side']
+const SIDE_GUIDE: Partial<Record<RollFor, string>> = {
+  identify: 'A failed save on found loot goes into the Paladin\'s verdict (identify): read it again, or call it cursed.',
+  forge: 'A failed roll at the forge means the change isn\'t ready: rework it before calling forge.',
+  'round-table': 'Note it at the Round Table; it changes nothing on the quest.',
+  side: 'Settle it within the side task.',
+}
 
 // A blade holds three enchantments. Past that, it's a spec: take it to the tavern.
 const MAX_ENCHANTMENTS = 3
@@ -282,7 +292,10 @@ async function askJev($: EngineInterface, c: Campaign, rooms: { id: string; spec
     const questions = {
       clears: {
         type: 'noul',
-        instructions: 'Will an AI coding agent build this room and meet its done condition on the first attempt?',
+        instructions:
+          c.questKind === 'plan'
+            ? 'This room is a planning step: drafting, reviewing or filing part of a plan, not building it. Will an AI agent complete this step and meet its done condition on the first attempt?'
+            : 'Will an AI coding agent build this room and meet its done condition on the first attempt?',
         criteria: {
           true: 'The room is built and meets its done condition on the first attempt, with no retreat to an earlier save point.',
           false: 'The first attempt fails, stalls, or has to retreat and try again.',
@@ -348,6 +361,8 @@ function blankCampaign(): Campaign {
     fog: [],
     savePoint: '',
     retreats: 0,
+    pendingRetreat: false,
+    questKind: 'build',
     oracleVisits: ORACLE_VISITS,
     prophecies: [],
     hermitQuestions: [],
@@ -512,6 +527,11 @@ export const register: Register = (on, options) => {
           dc: { type: 'integer', minimum: 1, maximum: 30, description: 'Difficulty Class.' },
           modifiers: MOD_SCHEMA,
           edge: EDGE_SCHEMA,
+          for: {
+            type: 'string',
+            enum: ['quest', 'identify', 'forge', 'round-table', 'side'],
+            description: 'What the roll is for. quest (the default) is the current quest\'s own work; anything else is a side task, such as the Paladin identifying found loot, and never counts toward the quest\'s retreats.',
+          },
         },
         required: ['action', 'dc'],
       },
@@ -875,6 +895,20 @@ export const register: Register = (on, options) => {
             maximum: 30,
             description: 'How hard the whole quest is, on the same DC table. A quest above the party level\'s cap is too big: split it.',
           },
+          questKind: {
+            type: 'string',
+            enum: ['build', 'plan'],
+            description: 'build (the default): the crawl builds the rooms. plan: the deliverable is a plan, such as drafted and filed tickets; the rooms are planning steps, and each ticket gets its own quest, muster and ready check when it\'s built.',
+          },
+          fixRetreats: {
+            type: 'object',
+            description: 'Correct a miscounted retreat count, such as a side task\'s retreat recorded on the quest. Needs a reason; it lands in the ledger.',
+            properties: {
+              count: { type: 'integer', minimum: 0, maximum: 99 },
+              reason: { type: 'string' },
+            },
+            required: ['count', 'reason'],
+          },
           winCondition: { type: 'string', description: '"You\'ll know you\'ve won when…"' },
           milestone: {
             type: 'string',
@@ -952,6 +986,7 @@ export const register: Register = (on, options) => {
     const mod = modifiers.reduce((s, m) => s + m.value, 0)
     const edge = edgeOf(a.edge)
     const odds = oddsOf(dc, mod, edge)
+    const rollFor: RollFor = ROLL_FOR.includes(a.for as RollFor) ? (a.for as RollFor) : 'quest'
 
     openPane($)
 
@@ -978,6 +1013,7 @@ export const register: Register = (on, options) => {
       total,
       odds,
       outcome,
+      for: rollFor,
     }
 
     await update($, rolls, list => [...list, roll].slice(-50))
@@ -987,17 +1023,22 @@ export const register: Register = (on, options) => {
 
     if (outcome === 'critical') $.ui.toast(`Natural 20 on ${action}. Critical success.`)
     if (outcome === 'fumble') $.ui.toast(`Natural 1 on ${action}. A fog tile flips.`)
-    if (outcome === 'retreat') {
-      await update($, campaign, c => (c ? { ...c, retreats: c.retreats + 1 } : c))
+    // Only the quest's own rolls move the quest. The retreat is counted here, once:
+    // recording it with campaign_update afterwards doesn't count it again.
+    if (outcome === 'retreat' && rollFor === 'quest') {
+      await update($, campaign, c => (c ? { ...c, retreats: c.retreats + 1, pendingRetreat: true } : c))
     }
 
     const { title, guide } = OUTCOME_TEXT[outcome]
     const diceText = dice.length === 2 ? `rolled ${dice[0]} and ${dice[1]}, kept ${natural}` : `rolled ${natural}`
-    await log($, roller, 'roll', `rolled for **${action}**: ${diceText} ${signed(mod)} = ${total} vs DC ${dc} (${pct(odds)} odds) → ${title}`)
+    const side = rollFor === 'quest' ? '' : ` (side task: ${rollFor})`
+    await log($, roller, 'roll', `rolled for **${action}**${side}: ${diceText} ${signed(mod)} = ${total} vs DC ${dc} (${pct(odds)} odds) → ${title}`)
 
     const text = [
       `${title} ${roller} ${diceText} ${signed(mod)} = ${total} vs DC ${dc}. The odds were ${pct(odds)}${edge !== 'none' ? ` with ${edge}` : ''}.`,
-      `Next: ${guide}`,
+      rollFor === 'quest'
+        ? `Next: ${guide}`
+        : `Next: this roll was for a side task (${rollFor}), so the quest doesn't retreat and its count doesn't change. ${SIDE_GUIDE[rollFor] ?? ''} Don't record it with campaign_update retreat.`,
     ].join('\n')
 
     return { result: text }
@@ -1066,6 +1107,9 @@ export const register: Register = (on, options) => {
       c.enchantments = []
       c.readings = []
       c.resolved = []
+      c.retreats = 0
+      c.pendingRetreat = false
+      c.questKind = 'build'
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
     }
@@ -1080,6 +1124,24 @@ export const register: Register = (on, options) => {
           `Too big: a level ${lvl.level} party takes on quests up to DC ${lvl.maxDc}, and this one is DC ${dc}. Split it into smaller quests and take the first, or come back at a higher level.`,
         )
         notes.push(`judged the quest too big for a level ${lvl.level} party`)
+      }
+    }
+    if (a.questKind === 'plan' || a.questKind === 'build') {
+      const kind = a.questKind as QuestKind
+      if (kind !== c.questKind) {
+        c.questKind = kind
+        notes.push(kind === 'plan' ? 'called this a plan quest: the crawl writes and files the plan, and each ticket is built in a quest of its own' : 'called this a build quest')
+      }
+    }
+    if (a.fixRetreats && typeof a.fixRetreats === 'object') {
+      const fix = a.fixRetreats as Record<string, unknown>
+      const reason = str(fix.reason, 200)
+      if (!reason) warnings.push('A retreat correction needs a reason. Nothing was changed.')
+      else {
+        const to = clampInt(fix.count, 0, 99, c.retreats)
+        if (to !== c.retreats) notes.push(`corrected the retreat count from ${c.retreats} to ${to}: ${reason}`)
+        c.retreats = to
+        c.pendingRetreat = false
       }
     }
     const win = str(a.winCondition, 240)
@@ -1155,7 +1217,9 @@ export const register: Register = (on, options) => {
     }
     const retreat = str(a.retreat, 200)
     if (retreat) {
-      c.retreats += 1
+      // A quest roll that called the retreat already counted it.
+      if (c.pendingRetreat) c.pendingRetreat = false
+      else c.retreats += 1
       notes.push(`retreated to ${c.savePoint || 'the last save point'}: ${retreat}`)
     }
     const msArg = str(a.milestone, 20)
@@ -1523,6 +1587,7 @@ export const register: Register = (on, options) => {
     const answers = (Array.isArray(a.rooms) ? a.rooms : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
     const enchantments = c.enchantments ?? []
     const clarity = clarityOf(prog.calibration ?? [])
+    const planQuest = c.questKind === 'plan'
     const checked: ReadyRoom[] = c.rooms.map(room => {
       const ans = answers.find(x => str(x.id, 20) === room.id)
       const cast = enchantmentsOn(enchantments, room.id).map(x => x.id)
@@ -1531,11 +1596,13 @@ export const register: Register = (on, options) => {
       }
       const confidence = clampInt(ans.confidence, 0, 100, 0) / 100
       const needs = Array.isArray(ans.needs) ? ans.needs.map(n => str(n, 60)).filter(Boolean).slice(0, 8) : []
-      const missing = needs.filter(n => !carried.has(n))
+      // A plan quest's rooms write and file the plan: the skills its tickets will
+      // need are recorded for their own quests, not counted against slots now.
+      const missing = planQuest ? [] : needs.filter(n => !carried.has(n))
       const gap = room.odds - confidence
       let verdict: ReadyRoom['verdict'] = 'ready'
       let why = str(ans.note, 200)
-      if (needs.length > slots) {
+      if (!planQuest && needs.length > slots) {
         verdict = 'replan'
         why = `Needs ${needs.length} skills and the Fighter has ${slots} slots: split the room (recipe: too many buffs).${why ? ` ${why}` : ''}`
       } else if (confidence < 0.5 || gap > 0.2) {
@@ -1568,6 +1635,9 @@ export const register: Register = (on, options) => {
     }
     const lines = [
       ready ? 'Ready check passed: every room is ready. The crawl can start.' : 'Ready check not passed. The crawl waits.',
+      planQuest
+        ? 'A plan quest: each room is judged as writing and filing its part of the plan. The skills a ticket will need are kept with it for its own quest, not counted against slots now.'
+        : '',
       ...checked.map(r => {
         const gap = Math.round((r.wizardOdds - r.confidence) * 100)
         const ball = c.readings.find(x => x.id === r.id)
@@ -1615,7 +1685,10 @@ export const register: Register = (on, options) => {
           result: [
             `The ball stays dark: ${got}`,
             `Fall back: dispatch ${BALL_FALLBACK} with the quest, the win condition and each room's spec, and none of the Wizard's odds or the Fighter's confidence. It reads every room and calls gaze with its readings.`,
-          ].join('\n'),
+            c.questKind === 'plan' ? 'This is a plan quest: tell it each room is a planning step (drafting, reviewing or filing part of the plan), to be judged as that and not as building the tickets.' : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
         }
       }
       readings = got

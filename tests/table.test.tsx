@@ -605,3 +605,48 @@ test('text is never cut through the middle of an emoji, and old halves are repai
   const set = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: long } as never)
   expect(String(set.result)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
 })
+
+test('a side task’s retreat never touches the quest, and a quest retreat counts once', async ($, on) => {
+  const clock = engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  const roll = async (input: Record<string, unknown>) => {
+    const p = $.tool.call({ tool: 'mcp__dungeons__roll_check', ...input } as never)
+    await clock.advance(5000)
+    return p
+  }
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Plan the invites epic', stage: 'scout' } as never)
+  const retreats = async () => /Retreats: (\d+)/.exec(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result))?.[1]
+
+  // DC 30 with -10 always misses by 5 or more (or fumbles on a 1, which doesn't count either).
+  const side = await roll({ action: 'Warding save on found loot', dc: 30, modifiers: [{ label: 'x', value: -10 }], roller: 'Paladin', for: 'identify' })
+  expect(String(side.result)).toMatch(/side task \(identify\), so the quest doesn't retreat/)
+  expect(await retreats()).toBe('0')
+
+  let quest = await roll({ action: 'Room one', dc: 30, modifiers: [{ label: 'x', value: -10 }] })
+  while (!/Retreat/.test(String(quest.result))) quest = await roll({ action: 'Room one', dc: 30, modifiers: [{ label: 'x', value: -10 }] })
+  expect(await retreats()).toBe('1')
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', retreat: 'The roll said so.' } as never)
+  expect(await retreats()).toBe('1')
+
+  const fixed = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', fixRetreats: { count: 0, reason: 'That room was a dry run.' } } as never)
+  expect(String(fixed.result)).toMatch(/Retreats: 0/)
+  const noReason = await $.tool.call({ tool: 'mcp__dungeons__campaign_update', fixRetreats: { count: 5, reason: '' } } as never)
+  expect(String(noReason.result)).toMatch(/needs a reason/)
+  expect(await retreats()).toBe('0')
+})
+
+test('a plan quest’s ready check judges writing and filing, not the slots its tickets will need', async ($, on) => {
+  engine(on, { 'progress:/repo': { xp: 0, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Plan the invites epic', questKind: 'plan', stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Draft the schema ticket', dc: 8 }, { id: 'r2', name: 'File the tickets', dc: 8 }] } as never)
+  const check = await $.tool.call({
+    tool: 'mcp__dungeons__ready_check',
+    rooms: [
+      { id: 'r1', confidence: 85, needs: ['supabase-rls', 'migrations', 'zod'] },
+      { id: 'r2', confidence: 85, needs: ['linear-filing'] },
+    ],
+  } as never)
+  expect(String(check.result)).toMatch(/Ready check passed/)
+  expect(String(check.result)).toMatch(/A plan quest/)
+})

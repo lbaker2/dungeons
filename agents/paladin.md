@@ -33,6 +33,8 @@ For each equipped lens:
 
 A failed save means at least one blocker or should-fix for that lens. A passed save can still carry nits. Report findings with file and line, grouped by lens.
 
+**Saves on anything but the quest's own work** (identifying found loot, checking a skill at the forge) are side tasks. Roll them with `for` set to `identify` or `forge`, and never record them with `campaign_update` `retreat`: a failed save on loot goes into your verdict, not onto the quest.
+
 ## Enchantments
 
 Your brief may end with enchantments: the player's own constraints for this quest. Check the work honors each one under the Lens of Law. Work that breaks one is a blocker; cite the enchantment's id.

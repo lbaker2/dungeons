@@ -25,6 +25,8 @@ Dispatch **dungeons:paladin** with the skill's folder and this checklist. Read e
 - **Destruction**: deletes, force pushes, history rewrites, broad permission changes.
 - **Scope**: does it actually teach what its description claims? Is it current for the versions this repo uses?
 
+If the Paladin rolls saves while reading the loot, they're rolled with `for: "identify"`. They're a side task: a failed save goes into the verdict below (read it again, or call it cursed) and never onto the active quest, so don't record it with `campaign_update` `retreat`.
+
 Record the verdict with `identify`:
 
 - `identified`: safe to equip. The plugin fingerprints the file as it is now.
