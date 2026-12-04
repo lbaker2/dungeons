@@ -10,6 +10,7 @@ Claude Code updates an installed plugin only when this version changes, so every
 - **The ledger file keeps up** (#6). `.dungeons/` files are written under the folder the session started in, even after the shell moves into a worktree, and a failed ledger write is retried once and then reported on the table, instead of being swallowed.
 
 **New**
+- **The Court**, a stage for review on the open PR. The DM sorts the comments like loot, the Fighter only fixes (one commit per comment), and the Bard drafts the replies, which you approve before they're posted. Before, the Fighter wrote the replies too. `/dungeons:court`, and the Bard's new ability, Answer the Court.
 - `campaign_update` takes a `ruling`: the player's call where the rules and the evidence disagree, kept in the ledger as a ruling.
 
 ## 0.4.1 (2026-12-04)

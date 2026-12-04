@@ -140,6 +140,8 @@ const STAGES: { id: Stage; name: string }[] = [
   { id: 'saves', name: 'Saves' },
   { id: 'boss', name: 'Boss' },
   { id: 'town', name: 'Town' },
+  // Review on the open PR: the DM sorts the comments, the Fighter fixes, the Bard answers.
+  { id: 'court', name: 'Court' },
 ]
 
 const OUTCOME_TEXT: Record<Outcome, { title: string; guide: string }> = {

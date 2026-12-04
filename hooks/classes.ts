@@ -83,6 +83,8 @@ export const SHEETS: Sheet[] = [
       { name: 'Song of Rest', text: 'Summarizes a long session.' },
       { name: 'Tell the Tale', text: 'The PR description, from the ledger.' },
       { name: 'Cutting Words', text: 'Turns findings into clear comments.' },
+      { name: 'Answer the Court', text: 'Drafts the reply to each review comment, from the fix and the ledger.' },
+      { name: 'Answer the Court', text: 'Drafts the reply to each review comment, from the fix and the ledger.' },
     ],
     signature: 'A good handoff gives +1 on the next agent’s first roll.',
     weakness: 'Can make weak work sound finished.',

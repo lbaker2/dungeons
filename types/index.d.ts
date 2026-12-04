@@ -1,4 +1,4 @@
-export type Stage = 'tavern' | 'muster' | 'scout' | 'crawl' | 'saves' | 'boss' | 'town'
+export type Stage = 'tavern' | 'muster' | 'scout' | 'crawl' | 'saves' | 'boss' | 'town' | 'court'
 
 export type Edge = 'advantage' | 'disadvantage' | 'none'
 

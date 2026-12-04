@@ -27,6 +27,7 @@ Run them in order. Each has its own skill with the details; follow it when you r
 5. **Saves** (dungeons:saves): the Paladin rolls one saving throw per equipped review lens.
 6. **Boss** (dungeons:boss-fight): an adversarial review on a different model; findings go into the loot table.
 7. **Town** (dungeons:town): the Bard tells the tale in the PR; buffs expire; the party levels up.
+8. **Court** (dungeons:court): when people review the PR, the DM sorts the comments, the Fighter fixes, the Bard drafts the replies, and the player approves every reply before it's posted.
 
 At any stage, a retreat outcome or a natural 1 sends the party to dungeons:retreat.
 

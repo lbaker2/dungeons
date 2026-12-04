@@ -917,3 +917,14 @@ test('the ledger file is written in the project the session started in, and a fa
   expect(await ui.find({ type: 'Text', text: /Also written to \.dungeons\/ledger\.md/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('the Court follows town on the stage track', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Stripe billing', stage: 'court' } as never)
+  const state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(state).toMatch(/Stage: Court/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^\[Court\]$/ })).toBeTruthy()
+  await ui.unmount()
+})
