@@ -1,6 +1,6 @@
 // The leveling rules: plain functions, no `$`, so tests and the pane share them.
 
-import type { ClassRecord, Progress, SkillRecord } from '../types'
+import type { ClassRecord, Modifier, Progress, SkillRecord } from '../types'
 
 export type Level = {
   level: number
@@ -127,3 +127,19 @@ export const recordSkills = (skills: SkillRecord[], loadout: string[], won: bool
   }
   return out
 }
+
+// What the party carries, for evidence that depends on a skill.
+export type Loadout = { carried: Set<string>; records: SkillRecord[] }
+
+// A modifier tied to a skill counts only while the skill is carried: one more
+// when the skill is attuned, and -1 instead when it's flagged.
+export const effectiveMod = (m: Modifier, load: Loadout): { value: number; active: boolean; record: 'attuned' | 'flagged' | 'proving' | null } => {
+  if (!m.skill) return { value: m.value, active: true, record: null }
+  if (!load.carried.has(m.skill)) return { value: 0, active: false, record: null }
+  const rec = load.records.find(r => r.name === m.skill)
+  if (rec && isFlagged(rec)) return { value: -1, active: true, record: 'flagged' }
+  if (rec && isAttuned(rec)) return { value: m.value + 1, active: true, record: 'attuned' }
+  return { value: m.value, active: true, record: 'proving' }
+}
+
+export const sumMods = (mods: Modifier[], load: Loadout): number => mods.reduce((s, m) => s + effectiveMod(m, load).value, 0)

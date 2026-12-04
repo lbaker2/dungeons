@@ -20,10 +20,22 @@ The map has one arc in full, one in foresight and the rest in fog, so read Linea
 - **Reading limits.** The initiative and its list of projects. For the **current** arc: the project and its milestones. For the **next** arc: the project's milestones only. For **fog** arcs: the name from the project list, nothing else. **Never list issues** at the war table: issues are quests, and they're read one at a time in the tavern. No comments, no documents, no updates. When a list tool has a limit, set it; when it pages, stop at the first page unless the arc you need is missing.
 - **If you read Linear yourself** (no Cartographer available), keep to the same limits, one call at a time.
 
+## Naming the land
+
+Every arc, milestone, villain and boss gets a name from the campaign's world (`lore`, `villainLore`, `bossLore`). The map shows that name, with the real one beneath it, so nobody has to decode anything. Keep these rules:
+
+- **Hint at the real thing.** Money is a mint, a toll or a counting house; auth is a gate or a warden; a data migration is a river crossing; performance is a long climb; a third-party API is a foreign court. Someone who knows the project should smile and recognize it.
+- **One world per campaign.** Pick a setting from the campaign's subject in session zero (a trading coast for billing, a frozen north for infrastructure) and name everything from it, so the map reads as one place.
+- **Two to five words.** "The Toll Gate of First Coin", not a sentence.
+- **Villains and bosses are figures.** Trust becomes "the Wraith of Doubt"; a customer with impossible terms becomes "the Procurement Hydra".
+- **Original only.** Never borrow names, places or characters from games, books or films.
+- **Stable.** Names carry over when the map is redrawn; leave `lore` out to keep one. Rename only when the player asks, and use any names the player gives.
+
 ## Session zero: draw the map
 
 1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. The initiative is the **campaign**. Read it within the limits above, through the Cartographer.
 2. **State the outcome.** Write it as a win condition, "You'll know you've won when…", from the initiative's description. Confirm it with the player.
+   **Name the big boss**: the hardest thing standing between the party and that outcome, which the team usually knows from the start even when its arc is still fog (a migration nobody wants to touch, a customer with impossible terms). Pass it as `boss` with a one-line `bossNote`. It waits at the end of the road on the map.
 3. **Lay out the arcs.** Each project in the initiative is an **arc**, in the order the team plans them (target dates, then the order Linear lists them).
    - Completed projects are **done**.
    - The project the team is working in now is the **current** arc. Ask if it isn't clear.
@@ -31,7 +43,7 @@ The map has one arc in full, one in foresight and the rest in fog, so read Linea
    - Every project beyond that is **fog**: a name, and a rumored villain if one is obvious. Nothing more.
 4. **Name the villains.** For the current and next arcs, name with the player the one problem that makes the arc hard: trust, scale, confusion, a migration, a deadline. Take it from the project's description and risks. The villain tells the muster which lenses and buffs the arc needs.
 5. **Place the milestones.** Each project milestone is a **milestone**.
-   - **Current arc:** give each milestone a **check**, a state of the world you can verify, not "finish these tickets". Give it two or three **routes**, each rated with a DC and modifiers like any path (dispatch **dungeons:wizard** if the routes need real thought). Mark the route the team has already chosen, if any. A milestone with a single route is fragile: one bad roll stalls the campaign, so look for a second.
+   - **Current arc:** give each milestone a **check**, a state of the world you can verify, not "finish these tickets". Give it two or three **routes**, each rated with a DC and modifiers like any path (dispatch **dungeons:wizard** if the routes need real thought). Where a route gets easier with a skill, tie that modifier to the skill (`skill` on the modifier): the map's odds then rise as the party equips it, and show what's missing until it does. Mark the route the team has already chosen, if any. A milestone with a single route is fragile: one bad roll stalls the campaign, so look for a second.
    - **Next arc:** list its milestones and sketch their routes by name only. Don't rate them yet; you'll rate them when the arc becomes current.
 6. **Record it** with `map_update`: the campaign, the outcome, the source initiative, and every arc. The plugin enforces the depth: one current arc, one in foresight, the rest under fog.
 7. Show the player the map and the Map tab on the dungeon table.
