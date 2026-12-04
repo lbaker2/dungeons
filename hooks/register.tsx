@@ -32,6 +32,7 @@ import type {
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
+import { renderMapHtml } from './map-html'
 import {
   ALWAYS,
   LEVELS,
@@ -392,6 +393,30 @@ async function persist($: EngineInterface): Promise<void> {
   await $.store.set(storeKey('ledger'), (await read($, ledger)).slice(-500))
   await $.store.set(storeKey('progress'), await read($, progress))
   await $.store.set(storeKey('map'), await read($, campaignMap))
+  await writeMapFile($)
+}
+
+// The illustrated map, redrawn whenever the campaign is saved.
+const MAP_FILE = '.dungeons/map.html'
+async function writeMapFile($: EngineInterface): Promise<void> {
+  const map = await read($, campaignMap)
+  if (map === null) return
+  const c = await read($, campaign)
+  const prog = await read($, progress)
+  const lvl = levelOf(prog.xp)
+  const html = renderMapHtml({
+    map,
+    quest: c && c.quest && !c.completed ? { name: c.quest, dc: c.questDc, milestone: c.milestone, stage: c.stage } : null,
+    history: prog.history,
+    level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
+    ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
+    updated: await $.clock.now(),
+  })
+  try {
+    await $.fs.write(MAP_FILE, html)
+  } catch {
+    // The map in the pane still works.
+  }
 }
 
 async function writeLedgerFile($: EngineInterface): Promise<void> {
@@ -509,6 +534,10 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'dungeon-table',
       description: 'Open the Dungeons & Deployments table: quest, party, dice and ledger',
+    })
+    await $.command.register({
+      name: 'dungeon-map',
+      description: 'Open the illustrated campaign map in your browser',
     })
 
     await $.tool.register({
@@ -970,6 +999,21 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // --- Commands -----------------------------------------------------------
+
+  on('command.run', { command: 'dungeon-map' }, async $ => {
+    if ((await read($, campaignMap)) === null) return { text: 'There is no campaign map yet. Draw one at the war table: /dungeons:war-table.' }
+    await writeMapFile($)
+    const path = cwd ? `${cwd}/${MAP_FILE}` : MAP_FILE
+    try {
+      const { platform } = await $.session.info()
+      const opener = platform === 'darwin' || platform === 'macos' ? 'open' : platform === 'win32' || platform === 'windows' ? 'explorer' : 'xdg-open'
+      const run = await $.process.run([opener, path], { timeoutMs: 10000 })
+      if (run.exitCode === 0) return { text: `The map is open in your browser. It redraws itself as the campaign moves: ${path}` }
+    } catch {
+      // Fall through to the path.
+    }
+    return { text: `Open the map in a browser: ${path}` }
+  })
 
   on('command.run', { command: 'dungeon-table' }, async $ => {
     await $.ui.open({ id: PANE, title: 'Dungeon table', focus: true })
@@ -2180,12 +2224,22 @@ export const register: Register = (on, options) => {
                   const here = c !== null && c.milestone === ms.id && !c.completed && c.quest !== ''
                   const last = k === arc.milestones.length - 1
                   const rail = last ? '  ' : '│ '
+                  // The best road's odds, and whether even the easiest road is above the party's level.
+                  const rated = ms.routes.filter(r => typeof r.odds === 'number')
+                  const best = rated.length ? Math.max(...rated.map(r => r.odds as number)) : null
+                  const dcs = ms.routes.map(r => r.dc).filter((d): d is number => typeof d === 'number')
+                  const easiest = dcs.length ? Math.min(...dcs) : null
+                  const needs = easiest !== null && easiest > lvl.maxDc ? (LEVELS.find(l => l.maxDc >= easiest)?.level ?? null) : null
                   return (
                     <Box flexDirection="column">
                       <Text wrap="truncate-end">
                         <Text color={done ? 'success' : isFrontier ? 'claude' : undefined} dimColor={!done && !isFrontier} bold={isFrontier}>
                           {done ? '✓' : isFrontier ? '◉' : '◇'} {ms.name}
                         </Text>
+                        {!done && best !== null && (
+                          <Text color={best >= 0.65 ? 'success' : best >= 0.4 ? 'warning' : 'error'}>{`  ${pct(best)}`}</Text>
+                        )}
+                        {!done && needs !== null && <Text color="error">{` ⚠ L${needs}`}</Text>}
                         {quests.length > 0 && <Text dimColor>{`  · ${wins}/${quests.length} won`}</Text>}
                       </Text>
                       {here && (
@@ -2257,7 +2311,8 @@ export const register: Register = (on, options) => {
             )}
             {next && <Button key="map-next" label={`${short(next.name, narrow ? 8 : 14)} ▶`} variant="secondary" onPress={() => update($, mapFocus, () => next.id)} />}
           </Box>
-          {!narrow && <Text dimColor>⚑ conquered · ◉ here · ◌ foresight · ░ fog · ⚔ the quest underway</Text>}
+          {!narrow && <Text dimColor>⚑ conquered · ◉ here · ◌ foresight · ░ fog · ⚔ quest underway · % best road · ⚠ L3 needs level 3</Text>}
+          {!narrow && <Text dimColor>The illustrated map: /dungeon-map</Text>}
         </Box>
       )
     }
