@@ -2,6 +2,13 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## Unreleased
+
+**Changed**
+- **One keep per project** on the illustrated map. Each arc (a Linear project) is now a single keep on its own patch of land, laid out across the map with the road winding back and forth between them, instead of every milestone strung along one long line. The keep's label shows the chapter, its lore and real names, the villain, milestones cleared, the next milestone's odds, ⚠ when it's above the party's level, keys and mini bosses still standing.
+- Click a keep and the panel lists the milestones inside it; each opens to show its roads, odds, foes, keys and quests. The party's current milestone opens first.
+- Long names wrap to two lines instead of being cut off, and labels make way for each other on large campaigns.
+
 ## 0.3.0 (2026-12-03)
 
 **New**
