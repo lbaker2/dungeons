@@ -86,6 +86,16 @@ const TEMPLATE = String.raw`<!doctype html>
   .loc svg { display: block; margin: 0 auto; filter: drop-shadow(0 2px 3px rgba(0,0,0,.8)); transition: transform .15s; }
   .loc:hover svg, .loc.sel svg { transform: scale(1.2); }
   .loc .name { margin-top: 4px; font-size: 13px; letter-spacing: .06em; white-space: nowrap; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+  .loc .label { max-width: 220px; margin: 0 auto; }
+  .loc .name, .loc .real { overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .loc.muted .label { visibility: hidden; }
+  .loc:hover, .loc.sel, .loc:focus { z-index: 3; }
+  .loc:hover .label, .loc.sel .label, .loc:focus .label { visibility: visible; }
+  .loc:hover .label, .loc:focus .label { background: rgba(10,12,15,.72); padding: 2px 6px; max-width: 320px; }
+  .loc:hover .name, .loc:hover .real, .loc:focus .name, .loc:focus .real { white-space: normal; max-width: 320px; }
+  .region { max-width: 460px; }
+  .region.muted { visibility: hidden; }
+  .region .rreal, .region .villain { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .loc.reached .name { color: var(--bone); }
   .loc.frontier .name { color: #fff; font-weight: 600; }
   .loc.ahead .name { color: #c3cbd1; }
@@ -118,7 +128,7 @@ const TEMPLATE = String.raw`<!doctype html>
   @keyframes bob { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -6px); } }
   .region { position: absolute; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
   .region .chap { font: 500 11px var(--ui); letter-spacing: .35em; color: var(--dim); text-transform: uppercase; }
-  .region .rname { font: 700 26px var(--title); letter-spacing: .18em; text-transform: uppercase; color: var(--bone);
+  .region .rname { overflow: hidden; text-overflow: ellipsis; font: 700 22px var(--title); letter-spacing: .18em; text-transform: uppercase; color: var(--bone);
     text-shadow: 0 2px 6px #000, 0 0 18px rgba(0,0,0,.9); white-space: nowrap; }
   .region .villain { margin-top: 2px; font: 500 13px var(--ui); letter-spacing: .12em; color: var(--blood); text-transform: uppercase; text-shadow: 0 1px 4px #000; }
   .region.done .rname { color: #cfd6cf; }
@@ -245,12 +255,17 @@ const TEMPLATE = String.raw`<!doctype html>
   // The big boss waits at the end of the road, one slot past the last land.
   var lairSlot = M.boss ? 1 : 0;
   var n = Math.max(stops.length + lairSlot, 1), phase = rnd() * Math.PI;
+  // The land grows with the road, so a long campaign gets room instead of a crowd.
+  W = Math.max(2400, 320 * n + 500);
+  var planeEl = document.getElementById('plane'); planeEl.style.width = W + 'px'; planeEl.style.marginLeft = (-W / 2) + 'px';
   var lair = null;
-  if (M.boss) { var tl = 1; lair = { x: 200 + tl * (W - 400), y: H * 0.56 + Math.sin(tl * Math.PI * 2.1 + phase) * H * 0.2 }; }
+  var bends = Math.max(2.1, n / 4);
+  function roadY(t, i) { return H * 0.56 + Math.sin(t * Math.PI * bends + phase) * H * 0.14 + (i % 2 ? 1 : -1) * H * 0.08; }
+  if (M.boss) { lair = { x: W - 200, y: roadY(1, n - 1) }; }
   stops.forEach(function (s, i) {
     var t = n === 1 ? 0.5 : i / (n - 1);
-    s.x = 200 + t * (W - 400) + (rnd() - 0.5) * 40;
-    s.y = H * 0.56 + Math.sin(t * Math.PI * 2.1 + phase) * H * 0.2 + (rnd() - 0.5) * 50;
+    s.x = 200 + t * (W - 400) + (rnd() - 0.5) * 30;
+    s.y = roadY(t, i) + (rnd() - 0.5) * 30;
   });
   var currentArc = M.arcs.find ? M.arcs.find(function (a) { return a.status === 'current'; }) : null;
   var frontier = null;
@@ -340,7 +355,9 @@ const TEMPLATE = String.raw`<!doctype html>
     if (s.state !== 'reached' && keyBonus) badges += '<span class="badge key">🗝 +' + keyBonus + '</span>';
     var foeMark = alive ? '<div class="foe alive" title="' + alive + ' mini boss' + (alive === 1 ? '' : 'es') + ' still standing">' + SKULL + (alive > 1 ? '<b>' + alive + '</b>' : '') + '</div>'
       : beaten ? '<div class="foe beaten" title="Mini boss beaten">' + SKULL + '</div>' : '';
-    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + '<div class="keep">' + icon + foeMark + '</div><div class="name">' + esc(s.ms.lore || s.ms.name) + '</div>' + (s.ms.lore ? '<div class="real">' + esc(s.ms.name) + '</div>' : '') + (badges ? '<div>' + badges + '</div>' : '');
+    d.innerHTML = (s.state === 'frontier' || here ? '<div class="marker">' + MARK + '</div>' : '') + '<div class="keep">' + icon + foeMark + '</div><div class="label"><div class="name">' + esc(s.ms.lore || s.ms.name) + '</div>' + (s.ms.lore ? '<div class="real">' + esc(s.ms.name) + '</div>' : '') + (badges ? '<div>' + badges + '</div>' : '') + '</div>';
+    d.title = s.ms.lore ? s.ms.lore + ' — ' + s.ms.name : s.ms.name;
+    s.rank = s.state === 'frontier' || here ? 0 : s.state === 'ahead' ? 2 : s.state === 'reached' ? 3 : 4;
     d.onclick = function () { select(i); };
     d.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } };
     overlay.appendChild(d); s.node = d; locs.push(s);
@@ -353,6 +370,8 @@ const TEMPLATE = String.raw`<!doctype html>
   }
   regions.forEach(function (r) {
     var d = document.createElement('div'); d.className = 'region ' + r.arc.status;
+    d.title = r.arc.lore ? r.arc.lore + ' — ' + r.arc.name : r.arc.name;
+    r.rank = r.arc.status === 'current' ? 1 : r.arc.status === 'fog' ? 6 : 5;
     d.innerHTML = '<div class="chap">Chapter ' + (r.ai + 1) + (r.arc.status === 'next' ? ' · foresight' : r.arc.status === 'done' ? ' · conquered' : r.arc.status === 'fog' ? ' · uncharted' : '') + '</div>' +
       '<div class="rname">' + esc(r.arc.lore || r.arc.name) + '</div>' + (r.arc.lore ? '<div class="rreal">' + esc(r.arc.name) + '</div>' : '') +
       (r.arc.villain ? '<div class="villain">☠ ' + esc(r.arc.villainLore || r.arc.villain) + (r.arc.status === 'fog' ? ' (rumored)' : '') + (r.arc.villainLore ? '<span class="vreal"> · ' + esc(r.arc.villain) + '</span>' : '') + '</div>' : '');
@@ -426,6 +445,30 @@ const TEMPLATE = String.raw`<!doctype html>
   var cms = locs.map(function (s) { var d = document.createElement('div'); d.className = 'cm'; d.innerHTML = s.state === 'frontier' ? MARK.replace('width="22" height="20"', 'width="14" height="13"') : '<svg width="8" height="8"><rect x="1" y="1" width="6" height="6" transform="rotate(45 4 4)" fill="' + (s.state === 'reached' ? '#e9e4d8' : '#6c757c') + '"/></svg>'; compass.appendChild(d); return { s: s, d: d }; });
 
   // Every frame: place the upright overlay where its anchor lands on the tilted land.
+  // Labels make way for each other: the most important claim their space first,
+  // and the rest step aside until hovered, selected or zoomed into room.
+  var lastView = '';
+  function declutter() {
+    var placed = [];
+    function clear(r) {
+      for (var i = 0; i < placed.length; i++) { var p = placed[i]; if (r.left < p.right + 6 && r.right > p.left - 6 && r.top < p.bottom + 3 && r.bottom > p.top - 3) return false; }
+      return true;
+    }
+    locs.forEach(function (s) {
+      placed.push(s.node.querySelector('.keep').getBoundingClientRect());
+      var mk = s.node.querySelector('.marker'); if (mk) placed.push(mk.getBoundingClientRect());
+    });
+    if (lair) placed.push(lair.node.getBoundingClientRect());
+    var items = locs.map(function (s) { return { rank: s.rank, node: s.node, box: s.node.querySelector('.label') }; })
+      .concat(regions.map(function (r) { return { rank: r.rank, node: r.node, box: r.node }; }));
+    items.sort(function (a, b) { return a.rank - b.rank; });
+    items.forEach(function (it) {
+      var r = it.box.getBoundingClientRect();
+      var ok = it.rank === 0 || clear(r);
+      it.node.classList.toggle('muted', !ok);
+      if (ok) placed.push(r);
+    });
+  }
   function frame() {
     var cw = compass.clientWidth, mid = window.innerWidth / 2, heading = ((-cam.x / 6) % 360 + 360) % 360;
     stops.forEach(function (s) {
@@ -436,6 +479,8 @@ const TEMPLATE = String.raw`<!doctype html>
     });
     if (lair) { var lb = lair.anchor.getBoundingClientRect(); lair.node.style.left = (lb.left + lb.width / 2) + 'px'; lair.node.style.top = (lb.top + lb.height / 2) + 'px'; }
     regions.forEach(function (r) { var b = r.anchor.getBoundingClientRect(); r.node.style.left = (b.left + b.width / 2) + 'px'; r.node.style.top = (b.top + b.height / 2) + 'px'; r.node.style.fontSize = ''; });
+    var view = cam.x + ',' + cam.y + ',' + cam.z + ',' + window.innerWidth + ',' + window.innerHeight;
+    if (view !== lastView) { lastView = view; declutter(); }
     compass.querySelectorAll('.tick').forEach(function (t) { var d = ((Number(t.dataset.deg) - heading + 540) % 360) - 180; t.style.left = (cw / 2 + d * (cw / 180)) + 'px'; t.style.opacity = Math.abs(d) > 85 ? '0' : '1'; });
     cms.forEach(function (m) { var off = (m.s.sx - mid) / window.innerWidth; m.d.style.left = (cw / 2 + off * cw) + 'px'; m.d.style.opacity = Math.abs(off) > 0.5 ? '0' : '1'; });
     requestAnimationFrame(frame);
