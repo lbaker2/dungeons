@@ -50,6 +50,10 @@ After every quest, won or lost, hold the Round Table (dungeons:round-table): eac
 
 **dungeons:hermit** (level 2 and up) answers only with questions: three at most, and never a hint. Visit it in the tavern to draw out hidden assumptions, and before the crawl for the Hermit's trial, where the player explains the chosen path in their own words. Put its questions to the player word for word. What the player can't answer cleanly becomes a fog tile. The Hermit has no visit limit; its latest questions show on the table.
 
+## The Herald
+
+**dungeons:herald** (every level) carries a question to a person when a fog tile can only be settled by asking someone. It searches Linear, Notion and the repo first, then drafts one short question with why it matters, what's known, links and easy answers. The player approves every letter before it's sent, and the answer flips the fog. Questions awaiting word show on the table.
+
 ## The Oracle
 
 **dungeons:oracle** (level 4 and up) is an advisor of few words who lives apart from the party. The quest gets three visits; the plugin counts them and turns visitors away once they're spent. Climb the mountain only at a real crossroads:

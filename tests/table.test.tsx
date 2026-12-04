@@ -770,3 +770,61 @@ test('lore names show on the map with the real names beneath, and survive a redr
   expect(await ui.find({ type: 'Text', text: /☠ The Procurement/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('the Herald drafts one short letter per person, waits for the send, and the answer flips the fog', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({
+    tool: 'mcp__dungeons__campaign_update',
+    quest: 'Self-serve upgrades',
+    stage: 'tavern',
+    fog: [{ id: 'f1', text: 'Mid-cycle upgrades are prorated' }, { id: 'f2', text: 'Seats can drop mid-cycle' }],
+  } as never)
+  const call = (args: Record<string, unknown>) => $.tool.call({ tool: 'mcp__dungeons__herald', ...args } as never).then(r => String(r.result))
+
+  // It looks first, and asks one question at a time.
+  expect(await call({ action: 'draft', to: 'Dana', question: 'Do upgrades prorate?', why: 'It decides checkout.', neededBy: 'Friday' })).toMatch(/needs searched/)
+  expect(await call({ action: 'draft', to: 'Dana', question: 'Do upgrades prorate? And do seats drop?', why: 'x', neededBy: 'Friday', searched: 'BILL-12' })).toMatch(/more than one question/)
+
+  const first = await call({
+    action: 'draft',
+    to: '@dana.k',
+    question: 'Do mid-cycle upgrades prorate, or start at the next billing date?',
+    why: 'We are building self-serve upgrades, and this decides whether checkout charges today.',
+    known: 'Stripe can do either; the pricing page does not say.',
+    links: [{ title: 'Billing spec', url: 'https://notion.so/billing' }, { title: 'sneaky', url: 'javascript:alert(1)' }],
+    options: ['Prorate now', 'Next billing date'],
+    guess: 'prorate now',
+    neededBy: 'Friday; until then we build the rest and leave this open',
+    searched: 'BILL-12, Notion billing spec, docs/billing.md',
+    fog: ['f1'],
+  })
+  expect(first).toMatch(/h1 is drafted for @dana.k/)
+  expect(first).toMatch(/Hi Dana, a quick question when you have a minute\./)
+  expect(first).toMatch(/<https:\/\/notion.so\/billing\|Billing spec>/)
+  expect(first).not.toMatch(/javascript:/)
+  expect(first).toMatch(/A\) Prorate now · B\) Next billing date · or neither, and why/)
+  expect(first).toMatch(/Send it only on their yes/)
+
+  // A second question for the same person joins the same letter.
+  const second = await call({ action: 'draft', to: '@Dana.K', question: 'Can a team drop seats mid-cycle?', why: 'It decides the downgrade flow.', neededBy: 'next week', searched: 'BILL-14', fog: ['f2'] })
+  expect(second).toMatch(/h2 joins 1 other draft for @Dana.K: one letter, h1, h2/)
+  expect(second).toMatch(/two quick questions/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /2 drafted, not sent/ })).toBeTruthy()
+
+  expect(await call({ action: 'sent', ids: ['h1', 'h2'] })).toMatch(/h1, h2 sent to @dana.k/)
+  expect(await ui.find({ type: 'Text', text: /2 awaiting word/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✉ awaiting @dana.k/ })).toBeTruthy()
+
+  const word = await call({ action: 'answered', id: 'h1', answer: 'Prorate now, always.', fogStatus: 'confirmed' })
+  expect(word).toMatch(/Fog tiles flipped: f1 confirmed/)
+  expect(word).toMatch(/write the answer back/)
+  const state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(state).toMatch(/1 hidden, 1 confirmed/)
+
+  expect(await call({ action: 'withdraw', id: 'h2', reason: 'Seats are out of scope' })).toMatch(/already sent: let @Dana.K know/)
+  expect(await call({})).toMatch(/no questions out/)
+  await ui.unmount()
+})

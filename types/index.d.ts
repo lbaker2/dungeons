@@ -115,6 +115,35 @@ export type Key = {
 // A mini boss: a hard problem a quest revealed at a milestone, still standing or beaten.
 export type MiniBoss = { id: string; milestone: string; name: string; lore?: string; status: 'alive' | 'defeated'; quest: string; note: string }
 
+// The Herald: a question for a person, when the answer lives in someone's head
+// and not in Linear, Notion or the repo. Drafted, approved by the player, sent
+// by the player, and answered back into the fog tiles it settles.
+export type HeraldLink = { title: string; url: string }
+
+export type Dispatch = {
+  id: string
+  // Who it's for, as the player names them, and where it goes (a DM or a channel).
+  to: string
+  where: string
+  question: string
+  why: string
+  known: string
+  links: HeraldLink[]
+  // Easy answers to pick from, and the party's best guess to confirm.
+  options: string[]
+  guess: string
+  neededBy: string
+  // Where the Herald looked first, so it never asks what's already written down.
+  searched: string
+  fog: string[]
+  quest: string
+  status: 'drafted' | 'sent' | 'answered' | 'withdrawn'
+  answer: string
+  // Where the answer was written back, so nobody asks again.
+  recorded: string
+  at: number
+}
+
 export type Prophecy = { question: string; answer: string }
 
 export type SkillSource = 'own' | 'merchant' | 'guild'
@@ -172,6 +201,8 @@ export type Progress = {
   // The keyring and the mini bosses, kept with the party across map redraws.
   keys?: Key[]
   bosses?: MiniBoss[]
+  // Questions the Herald carried to people, kept across quests until answered.
+  heralds?: Dispatch[]
 }
 
 export type QuestKind = 'build' | 'plan'

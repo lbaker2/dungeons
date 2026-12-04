@@ -9,6 +9,8 @@ import type {
   Edge,
   CalRecord,
   Enchantment,
+  Dispatch,
+  HeraldLink,
   Key,
   MiniBoss,
   FogTile,
@@ -34,6 +36,7 @@ import type {
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
+import { HERALD_LIMITS, composeLetter, letterProblem } from './herald'
 import { renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
@@ -939,6 +942,45 @@ export const register: Register = (on, options) => {
           lore: { type: 'string', description: 'Its name in the campaign\'s world, such as "the Replay Revenant" for webhook replay attacks.' },
           status: { type: 'string', enum: ['alive', 'defeated'] },
           note: { type: 'string', description: 'One line: what makes it hard, or how it was beaten.' },
+        },
+      },
+    })
+
+    await $.tool.register({
+      name: 'herald',
+      title: 'Herald',
+      isDeferred: false,
+      description:
+        'The Herald carries a question to a person, for a fog tile only someone\'s knowledge can settle: the answer isn\'t in Linear, Notion or the repo, so somebody has to be asked, usually on Slack. ' +
+        'draft: compose the letter (one question, why it matters, what we know with links, easy answers, a best guess, when it\'s needed). Pass searched, where you looked first, so nobody is asked what\'s already written down. Drafts to the same person go in one letter, three at most. ' +
+        'Read the letter to the player word for word. Never send it yourself unasked: send only once the player says send, the way they pick, then call with sent. ' +
+        'answered: record the person\'s reply in their words; it flips the fog tiles it settles. withdraw: drop a question nobody needs answered now. Call with no fields to see what\'s drafted and what\'s awaiting word.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['draft', 'sent', 'answered', 'withdraw'] },
+          to: { type: 'string', description: 'Who it\'s for, as the player names them, such as "Dana" or "@dana.k". Only someone the player named.' },
+          where: { type: 'string', description: 'Where it goes: "DM" (the default) or a channel such as #billing.' },
+          question: { type: 'string', description: `One question, under ${HERALD_LIMITS.question} characters.` },
+          why: { type: 'string', description: 'Why it matters, in one sentence: what we are building and what this decides.' },
+          known: { type: 'string', description: 'What we already know, in a line or two.' },
+          links: {
+            type: 'array',
+            maxItems: HERALD_LIMITS.links,
+            description: 'Where they can dig in if they want: the Notion page, Linear ticket or PR. https only.',
+            items: { type: 'object', properties: { title: { type: 'string' }, url: { type: 'string' } }, required: ['title', 'url'] },
+          },
+          options: { type: 'array', maxItems: HERALD_LIMITS.options, items: { type: 'string' }, description: 'Easy answers to pick from. "Or neither, and why" is added for them.' },
+          guess: { type: 'string', description: 'The party\'s best guess, so a thumbs-up can answer it.' },
+          neededBy: { type: 'string', description: 'When it\'s needed and what happens without a reply, such as "Friday; until then we build the rest and leave this open". No false urgency.' },
+          searched: { type: 'string', description: 'Where the party looked first and didn\'t find the answer: Linear tickets, Notion pages, repo paths.' },
+          fog: { type: 'array', items: { type: 'string' }, description: 'The fog tile ids this question settles.' },
+          ids: { type: 'array', items: { type: 'string' }, description: 'For sent: the questions that went out, such as h1 and h2.' },
+          id: { type: 'string', description: 'For answered or withdraw: the question.' },
+          answer: { type: 'string', description: 'For answered: the reply in the person\'s own words.' },
+          fogStatus: { type: 'string', enum: ['confirmed', 'wrong'], description: 'For answered: whether the reply confirms the fog tiles\' assumption or proves it wrong.' },
+          recorded: { type: 'string', description: 'For answered: where the answer was written back (a Linear comment, a Notion page), once it was.' },
+          reason: { type: 'string', description: 'For withdraw: why.' },
         },
       },
     })
@@ -1984,6 +2026,149 @@ export const register: Register = (on, options) => {
     return { result: `☠ ${boss.id} ${name} stands at ${ms.name}${status === 'defeated' ? ', already beaten' : ' until a quest beats it'}.` }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
+  // --- The Herald: questions for people, when the answer is in someone's head --
+
+  on('tool.run', { tool: 'mcp__dungeons__herald' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const prog = await read($, progress)
+    const all = prog.heralds ?? []
+    const c = await read($, campaign)
+    const L = HERALD_LIMITS
+    const open = (x: Dispatch) => x.status === 'drafted' || x.status === 'sent'
+    const same = (x: Dispatch, to: string) => x.to.replace(/^@/, '').toLowerCase() === to.replace(/^@/, '').toLowerCase()
+    const line = (x: Dispatch) => `${x.id} → ${x.to}: ${x.question} (${x.status === 'sent' ? 'awaiting word' : x.status}; needed by ${x.neededBy})`
+    const saveAll = (list: Dispatch[]) => update($, progress, p => ({ ...p, heralds: list.slice(-60) }))
+    const action = typeof a.action === 'string' ? a.action : ''
+
+    if (action === 'draft') {
+      const to = str(a.to, 60)
+      const question = str(a.question, L.question + 1)
+      const why = str(a.why, L.why + 1)
+      const neededBy = str(a.neededBy, L.neededBy + 1)
+      const searched = str(a.searched, L.searched)
+      const missing = [!to && 'to (someone the player named)', !question && 'question', !why && 'why', !neededBy && 'neededBy', !searched && 'searched (where you looked first)'].filter(Boolean)
+      if (missing.length) return { result: `The letter needs ${missing.join(', ')}. Nothing was drafted.` }
+      if (question.length > L.question) return { result: `Keep the question under ${L.question} characters. Put the background in why and known.` }
+      if (why.length > L.why) return { result: `Why it matters is one sentence, under ${L.why} characters.` }
+      if (neededBy.length > L.neededBy) return { result: `Keep neededBy under ${L.neededBy} characters.` }
+      const problem = letterProblem(question)
+      if (problem) return { result: `${problem} Nothing was drafted.` }
+      const rawLinks = Array.isArray(a.links) ? (a.links as Record<string, unknown>[]) : []
+      const links: HeraldLink[] = rawLinks
+        .map(l => ({ title: str(l?.title, L.linkTitle).replace(/[|<>]/g, ''), url: str(l?.url, 500) }))
+        .filter(l => l.title && /^https:\/\/[^\s<>|]+$/.test(l.url))
+        .slice(0, L.links)
+      const dropped = rawLinks.length - links.length
+      const pending = all.filter(x => open(x) && same(x, to))
+      if (pending.length >= L.perPerson)
+        return { result: `${to} already has ${pending.length} questions out (${pending.map(x => x.id).join(', ')}). More than ${L.perPerson} at once is a meeting, not a message: suggest the player books time with them, or wait for answers.` }
+      let n = 1
+      while (all.some(x => x.id === `h${n}`)) n += 1
+      const fogIds = Array.isArray(a.fog) ? a.fog.map(x => str(x, 20)).filter(Boolean) : []
+      const d: Dispatch = {
+        id: `h${n}`,
+        to,
+        where: str(a.where, 60) || 'DM',
+        question,
+        why,
+        known: str(a.known, L.known),
+        links,
+        options: (Array.isArray(a.options) ? a.options : []).map(x => str(x, L.option)).filter(Boolean).slice(0, L.options),
+        guess: str(a.guess, L.guess),
+        neededBy,
+        searched,
+        fog: c ? fogIds.filter(id => c.fog.some(t => t.id === id)) : [],
+        quest: c?.quest ?? '',
+        status: 'drafted',
+        answer: '',
+        recorded: '',
+        at: Date.now(),
+      }
+      await saveAll([...all, d])
+      openPane($)
+      await log($, 'Herald', 'campaign', `drafted a question for ${to}: ${question}`)
+      const batch = [...all.filter(x => x.status === 'drafted' && same(x, to)), d]
+      const letter = composeLetter(batch)
+      return {
+        result: [
+          batch.length > 1 ? `${d.id} joins ${batch.length - 1} other draft${batch.length > 2 ? 's' : ''} for ${to}: one letter, ${batch.map(x => x.id).join(', ')}.` : `${d.id} is drafted for ${to} (${d.where}).`,
+          dropped > 0 ? `${dropped} link${dropped > 1 ? 's' : ''} left off: only https links with a title.` : '',
+          letter.length > L.letter ? `The letter is ${letter.length} characters. Trim it: it should cost ${to} a minute.` : '',
+          d.fog.length < fogIds.length ? `Not fog tiles on this quest, so not linked: ${fogIds.filter(id => !d.fog.includes(id)).join(', ')}.` : '',
+          '',
+          'The letter:',
+          '---',
+          letter,
+          '---',
+          `Show the player the letter word for word and ask whether to send it as is. Send it only on their yes: through their Slack connector if one is connected (from their own account, to ${to} by ${d.where}), or they paste it themselves. Then call herald with action sent and ids [${batch.map(x => `"${x.id}"`).join(', ')}].`,
+          'Until the answer comes, rooms that hang on it wait or roll with disadvantage; work the other rooms.',
+        ]
+          .filter(x => x !== '')
+          .join('\n'),
+      }
+    }
+
+    if (action === 'sent') {
+      const ids = (Array.isArray(a.ids) ? a.ids : [a.id]).map(x => str(x, 20)).filter(Boolean)
+      const hit = all.filter(x => ids.includes(x.id) && x.status === 'drafted')
+      if (!hit.length) return { result: `No drafted question among ${ids.join(', ') || '(none given)'}. Drafted: ${all.filter(x => x.status === 'drafted').map(x => x.id).join(', ') || 'none'}.` }
+      const where = str(a.where, 200)
+      const who = hit[0]?.to ?? 'them'
+      await saveAll(all.map(x => (hit.includes(x) ? { ...x, status: 'sent' as const, where: where || x.where, at: Date.now() } : x)))
+      openPane($)
+      await log($, 'Herald', 'campaign', `rode out to ${who} with ${hit.length === 1 ? 'a question' : `${hit.length} questions`}: ${hit.map(x => x.question).join(' / ')}`)
+      return { result: `✉ ${hit.map(x => x.id).join(', ')} sent to ${who}. The table shows them awaiting word. When ${who} replies, call herald with action answered, the id and their words.` }
+    }
+
+    if (action === 'answered') {
+      const id = str(a.id, 20)
+      const d = all.find(x => x.id === id)
+      if (!d) return { result: `No question ${id || '(none given)'}. Awaiting word: ${all.filter(x => x.status === 'sent').map(x => x.id).join(', ') || 'none'}.` }
+      const answer = str(a.answer, L.answer)
+      if (!answer) return { result: 'Record the reply in their own words.' }
+      const recorded = str(a.recorded, 200)
+      await saveAll(all.map(x => (x.id === id ? { ...x, status: 'answered' as const, answer, recorded: recorded || x.recorded, at: Date.now() } : x)))
+      const flips: string[] = []
+      if (c && d.fog.length) {
+        const status: FogTile['status'] = a.fogStatus === 'wrong' ? 'wrong' : 'confirmed'
+        const fog = c.fog.map(t => {
+          if (!d.fog.includes(t.id) || t.status !== 'hidden') return t
+          flips.push(`${t.id} ${status}`)
+          return { ...t, status, text: cut(`${t.text} (${d.to}: ${answer})`, 300) }
+        })
+        if (flips.length) await update($, campaign, x => (x ? { ...x, fog } : x))
+      }
+      openPane($)
+      await log($, 'Herald', 'campaign', `brought word from ${d.to}: ${answer}${flips.length ? ` (fog ${flips.join(', ')})` : ''}`)
+      return {
+        result: [
+          `Word from ${d.to} on ${d.id}: ${answer}`,
+          flips.length ? `Fog tiles flipped: ${flips.join(', ')}.` : d.fog.length ? 'Its fog tiles were already settled or belong to another quest.' : '',
+          recorded
+            ? `Recorded at ${recorded}.`
+            : 'So nobody has to ask again, offer to write the answer back where the question came from (a comment on the Linear ticket, a line in the Notion page), with the player\'s yes. Then call answered again with recorded.',
+          'If the answer makes a later milestone easier, it may be a key (keyring).',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    }
+
+    if (action === 'withdraw') {
+      const id = str(a.id, 20)
+      const d = all.find(x => x.id === id && open(x))
+      if (!d) return { result: `No open question ${id || '(none given)'}.` }
+      const reason = str(a.reason, 200)
+      await saveAll(all.map(x => (x.id === id ? { ...x, status: 'withdrawn' as const, at: Date.now() } : x)))
+      openPane($)
+      await log($, 'Herald', 'campaign', `withdrew the question for ${d.to}${reason ? `: ${reason}` : ''}`)
+      return { result: `${id} withdrawn.${d.status === 'sent' ? ` It was already sent: let ${d.to} know they can ignore it.` : ''}` }
+    }
+
+    const outstanding = all.filter(open)
+    return { result: outstanding.length ? outstanding.map(line).join('\n') : 'The Herald has no questions out.' }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- Enchantments: the player's own knowledge on the Fighter's blade ------
 
   on('tool.run', { tool: 'mcp__dungeons__enchant' }, async ($, e) => {
@@ -2880,6 +3065,7 @@ export const register: Register = (on, options) => {
     const hidden = c ? c.fog.filter(t => t.status === 'hidden') : []
     const wrong = c ? c.fog.filter(t => t.status === 'wrong').length : 0
     const confirmed = c ? c.fog.filter(t => t.status === 'confirmed').length : 0
+    const heraldsOut = (prog.heralds ?? []).filter(d => d.status === 'drafted' || d.status === 'sent')
 
     const die = (face: number | string, color: string | undefined) => (
       <Box borderStyle="round" borderColor={color} paddingX={1} width={7} justifyContent="center">
@@ -3083,8 +3269,24 @@ export const register: Register = (on, options) => {
               <Text color="warning">{hidden.length} hidden</Text> · <Text color="success">{confirmed} confirmed</Text> ·{' '}
               <Text color="error">{wrong} wrong</Text>
             </Text>
-            {hidden.slice(0, cols > 50 ? 4 : 2).map(t => (
-              <Text dimColor wrap="truncate-end">  ? {t.text}</Text>
+            {hidden.slice(0, cols > 50 ? 4 : 2).map(t => {
+              const waiting = heraldsOut.find(d => d.status === 'sent' && d.fog.includes(t.id))
+              return (
+                <Text dimColor wrap="truncate-end">
+                  {'  ? '}{t.text}
+                  {waiting && <Text color="warning"> ✉ awaiting {waiting.to}</Text>}
+                </Text>
+              )
+            })}
+            {heraldsOut.length > 0 && (
+              <Text wrap="truncate-end">
+                <Text bold>Herald </Text>
+                <Text color="warning">{heraldsOut.filter(d => d.status === 'sent').length} awaiting word</Text>
+                {heraldsOut.some(d => d.status === 'drafted') && <Text dimColor> · {heraldsOut.filter(d => d.status === 'drafted').length} drafted, not sent</Text>}
+              </Text>
+            )}
+            {heraldsOut.slice(0, cols > 50 ? 3 : 1).map(d => (
+              <Text dimColor wrap="truncate-end">  ✉ {d.to}: {d.question}{d.status === 'drafted' ? ' (draft)' : ` · by ${d.neededBy}`}</Text>
             ))}
             <Text dimColor wrap="truncate-end">
               Save point: {c.savePoint || 'none yet'} · Retreats: {c.retreats}

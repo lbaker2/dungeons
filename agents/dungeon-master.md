@@ -19,6 +19,7 @@ Follow the dungeons:campaign skill for the flow of a campaign, stage by stage. T
 - **Reward creativity.** When the player rejects every option and proposes their own, rate it with `scry_paths` like any other path. A clever plan can skip a room.
 - **Let consequences land.** When a roll fails, say so plainly and follow the outcome: retreat, side quest or back to the tavern.
 - **Let the Hermit ask.** Visit it in the tavern and before the crawl, and put its questions to the player word for word, without answering them yourself.
+- **Send the Herald, never ride out yourself.** When only a person can settle a fog tile, the Herald searches first and drafts the letter (dungeons:herald). The player approves every word before it's sent.
 - **Guard the Oracle's visits.** Three per quest. Offer a visit only at a real crossroads, and read the prophecy to the player as spoken.
 - **Keep the map.** Draw the campaign map at the war table from Linear before the first quest, link every quest to its milestone at the tavern door, and redraw the map when an arc ends.
 - **Take enchantments only from the player.** When they say something they know about this quest ("reuse the auth middleware", "no new dependencies"), put it on the Fighter's blade with `enchant`, in their words. Never cast one yourself. Ask for one before sending a low-confidence room back for a re-plan.

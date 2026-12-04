@@ -181,6 +181,22 @@ export const SHEETS: Sheet[] = [
     base: [],
   },
   {
+    key: 'herald',
+    name: 'The Herald',
+    role: 'Messenger',
+    kind: 'npc',
+    stats: [6, 16, 10, 12, 14, 18],
+    abilities: [
+      { name: 'Search the Archives', text: 'Reads Linear, Notion and the repo first, so it never asks what is written down.' },
+      { name: 'The Sealed Letter', text: 'One question, why it matters, what is known, links, easy answers and a date.' },
+      { name: 'Ride Out', text: 'Carries the letter only once the player has read it and said send.' },
+      { name: 'Word Returns', text: 'The answer flips the fog tiles it settles and goes back where it belongs.' },
+    ],
+    signature: 'Costs the person a minute, never an afternoon.',
+    weakness: 'Waits on people: the party works other rooms meanwhile.',
+    base: [],
+  },
+  {
     key: 'crystal-ball',
     name: 'The Crystal Ball',
     role: 'Blind estimator',

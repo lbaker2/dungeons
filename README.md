@@ -10,6 +10,7 @@ Run agentic software work as a D&D campaign. You're the player. The plugin gives
 | **git** | Save points: the Fighter commits after every room | Yes. Play inside a git repository. |
 | **Linear** (MCP server or connector) | The war table, which reads your initiative, projects and milestones | Optional. Without it every quest is a side quest. |
 | **Jev** (a TypeSafe API key, in your keyring or Claude Code) | The crystal ball's first-choice seer | Optional. Without it the ball falls back to Sonnet. |
+| **Slack** (connector), or Notion | The Herald sending your approved questions from your account, and searching your docs first | Optional. Without Slack you paste the Herald's letter yourself. |
 | **GitHub CLI** (`gh`, signed in) | The Bard opening the pull request at the return to town | Optional. Without it the Bard writes the PR description and you open the PR. |
 
 No API key goes into the plugin for Claude itself: it runs on your Claude Code sign-in.
@@ -206,6 +207,12 @@ The Oracle lives apart from the party and speaks in a sentence or two. Each ques
 ## The Hermit
 
 The Hermit (level 2 and up) is the Socratic method with a long beard: it answers only with questions, three at most, and never hints at what it thinks. The DM visits it in the tavern to draw out hidden assumptions, and before the crawl for **the Hermit's trial**, where you explain the chosen path in your own words. Whatever you can't answer cleanly becomes a fog tile, and rooms resting on it roll with disadvantage until it's scouted. Its latest questions show on the table.
+
+## The Herald
+
+Some fog no scout can clear: the answer is in someone's head, not in Linear, Notion or the repo. The Herald (every level) carries the question, so it costs the person a minute, not an afternoon. It searches your docs first and comes back with the answer if it's written down. If it isn't, it drafts a short letter with one question, why it matters in a sentence, what's already known with links to dig into, easy answers to pick from, a best guess a thumbs-up can confirm, and when it's needed. Questions to the same person go in one letter, three at most; more than that, and it suggests a call.
+
+You read every letter before it goes, and it's sent from your account only on your yes, through Slack if it's connected or by you pasting it. The fog tile shows ✉ awaiting on the table, the party works other rooms meanwhile, and the reply flips the tile. Then the DM offers to write the answer back to the Linear issue or Notion page, so nobody has to ask again.
 
 ## Buffs
 
