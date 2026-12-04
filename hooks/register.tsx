@@ -67,6 +67,7 @@ const round = atom({ plugin: 'dungeons', key: 'round' } as const, 0)
 const progress = atom({ plugin: 'dungeons', key: 'progress' } as const, blankProgress(), { shape: 'progress-3' })
 const campaignMap = atom({ plugin: 'dungeons', key: 'map' } as const, null, { shape: 'map-1' })
 const sheet = atom({ plugin: 'dungeons', key: 'sheet' } as const, 'fighter')
+const mapFocus = atom({ plugin: 'dungeons', key: 'mapFocus' } as const, null as string | null)
 
 const PANE = 'dungeons-table'
 const PLUGIN = 'dungeons'
@@ -2095,70 +2096,168 @@ export const register: Register = (on, options) => {
 
     if (current === 'map') {
       const map = await read($, campaignMap)
-      const linkedQuests = (msId: string) => prog.history.filter(q => q.milestone === msId)
+      if (map === null) {
+        return (
+          <Box flexDirection="column" gap={1}>
+            {tabs}
+            {banner}
+            <Text dimColor wrap="wrap">
+              No campaign map yet. Draw one at the war table (/dungeons:war-table) from a Linear initiative: its projects become arcs, its project milestones become milestones.
+            </Text>
+          </Box>
+        )
+      }
+      const narrow = cols < 56
+      const focusId = await read($, mapFocus)
+      const arcs = map.arcs
+      const currentArc = arcs.find(a => a.status === 'current') ?? arcs.find(a => a.status !== 'done') ?? arcs[0]
+      const idx = Math.max(0, arcs.findIndex(a => a.id === (focusId ?? currentArc?.id)))
+      const arc = arcs[idx]
+      const chapterOf = (i: number) => `Chapter ${i + 1}`
+      const short = (name: string, n: number) => (name.length > n ? `${cut(name, n - 1)}…` : name)
+
+      // The road: every arc on one line, done behind, fog ahead collapsed.
+      const fogCount = arcs.filter(a => a.status === 'fog').length
+      const road = arcs
+        .filter(a => a.status !== 'fog')
+        .map(a => ({ a, i: arcs.indexOf(a) }))
+      const nameLen = narrow ? 9 : 18
+      const roadLine = (
+        <Text wrap="wrap">
+          {road.map(({ a, i }, k) => (
+            <Text>
+              {k > 0 && <Text dimColor>{a.status === 'next' ? ' ┄ ' : ' ━ '}</Text>}
+              <Text
+                bold={i === idx}
+                color={a.status === 'done' ? 'success' : a.status === 'current' ? 'claude' : undefined}
+                dimColor={a.status === 'next' && i !== idx}
+                underline={i === idx}
+              >
+                {a.status === 'done' ? '⚑' : a.status === 'current' ? '◉' : '◌'} {short(a.name, nameLen)}
+              </Text>
+            </Text>
+          ))}
+          {fogCount > 0 && <Text dimColor>{narrow ? ` ┄ ░${fogCount}` : ` ┄ ░░ ${fogCount} in fog`}</Text>}
+        </Text>
+      )
+
+      // One chapter at a time.
+      let chapter = <Text dimColor>No arcs on the map yet.</Text>
+      if (arc) {
+        const isFog = arc.status === 'fog'
+        const frontier = arc.milestones.find(m => m.status !== 'reached')
+        const reached = arc.milestones.filter(m => m.status === 'reached').length
+        const tone = arc.status === 'current' ? 'claude' : arc.status === 'done' ? 'success' : undefined
+        const ribbon = arc.status === 'current' ? 'the party is here' : arc.status === 'done' ? 'conquered' : arc.status === 'next' ? 'foresight · not rated' : 'here be dragons'
+        chapter = (
+          <Box borderStyle="round" borderColor={tone ?? 'inactive'} paddingX={1} flexDirection="column" gap={1}>
+            <Box flexDirection="column">
+              <Text wrap="truncate-end">
+                <Text dimColor>{chapterOf(idx)} · </Text>
+                <Text bold color={tone} dimColor={isFog}>{arc.name}</Text>
+              </Text>
+              <Text dimColor wrap="truncate-end">
+                {ribbon}
+                {arc.milestones.length > 0 && !isFog ? ` · ${reached}/${arc.milestones.length} milestones` : ''}
+              </Text>
+              {arc.villain !== '' && (
+                <Text wrap="wrap">
+                  <Text color="error" dimColor={isFog}>☠ {arc.villain}</Text>
+                  {isFog && <Text dimColor> (rumored)</Text>}
+                </Text>
+              )}
+            </Box>
+
+            {isFog ? (
+              <Text dimColor>░░░░░░ Nothing is charted past the next arc. ░░░░░░</Text>
+            ) : (
+              <Box flexDirection="column">
+                {arc.milestones.map((ms, k) => {
+                  const isFrontier = frontier !== undefined && ms.id === frontier.id && arc.status === 'current'
+                  const done = ms.status === 'reached'
+                  const quests = prog.history.filter(q => q.milestone === ms.id)
+                  const wins = quests.filter(q => q.outcome === 'victory').length
+                  const here = c !== null && c.milestone === ms.id && !c.completed && c.quest !== ''
+                  const last = k === arc.milestones.length - 1
+                  const rail = last ? '  ' : '│ '
+                  return (
+                    <Box flexDirection="column">
+                      <Text wrap="truncate-end">
+                        <Text color={done ? 'success' : isFrontier ? 'claude' : undefined} dimColor={!done && !isFrontier} bold={isFrontier}>
+                          {done ? '✓' : isFrontier ? '◉' : '◇'} {ms.name}
+                        </Text>
+                        {quests.length > 0 && <Text dimColor>{`  · ${wins}/${quests.length} won`}</Text>}
+                      </Text>
+                      {here && (
+                        <Text wrap="truncate-end">
+                          <Text dimColor>{rail}</Text>
+                          <Text color="claude">⚔ </Text>
+                          {c.quest}
+                          {c.questDc > 0 && <Text dimColor> · DC {c.questDc}</Text>}
+                        </Text>
+                      )}
+                      {isFrontier && ms.check !== '' && !narrow && (
+                        <Text dimColor wrap="truncate-end">
+                          {rail}won when: {ms.check}
+                        </Text>
+                      )}
+                      {isFrontier && ms.routes.length > 0 && <Text dimColor>{rail}roads:</Text>}
+                      {isFrontier &&
+                        ms.routes.map(r => (
+                          <Text wrap="truncate-end">
+                            <Text dimColor>{rail}  </Text>
+                            <Text bold={r.chosen} dimColor={!r.chosen}>
+                              {r.chosen ? '▸ ' : '· '}
+                              {r.name}
+                            </Text>
+                            {typeof r.odds === 'number' && (
+                              <Text color={r.odds >= 0.65 ? 'success' : r.odds >= 0.4 ? 'warning' : 'error'}>
+                                {' '}
+                                {pct(r.odds)}
+                                {narrow ? '' : ` ${'▰'.repeat(Math.round(r.odds * 5))}${'▱'.repeat(5 - Math.round(r.odds * 5))}`}
+                              </Text>
+                            )}
+                          </Text>
+                        ))}
+                      {!isFrontier && !done && ms.routes.length > 0 && arc.status !== 'next' && (
+                        <Text dimColor>
+                          {rail}
+                          {ms.routes.length} route{ms.routes.length === 1 ? '' : 's'}
+                        </Text>
+                      )}
+                      {!last && <Text dimColor>│</Text>}
+                    </Box>
+                  )
+                })}
+                {arc.milestones.length === 0 && <Text dimColor>No milestones charted.</Text>}
+              </Box>
+            )}
+          </Box>
+        )
+      }
+
+      const prev = arcs[idx - 1]
+      const next = arcs[idx + 1]
       return (
         <Box flexDirection="column" gap={1}>
           {tabs}
           {banner}
-          {map === null ? (
-            <Text dimColor wrap="wrap">
-              No campaign map yet. Draw one at the war table (/dungeons:war-table) from a Linear initiative: its projects become arcs, its project milestones become milestones.
+          <Box flexDirection="column">
+            <Text wrap="wrap">
+              <Text bold color="claude">⚜ {map.campaign}</Text>
             </Text>
-          ) : (
-            <Box flexDirection="column" gap={1}>
-              <Box flexDirection="column">
-                <Text wrap="wrap">
-                  <Text bold color="claude">CAMPAIGN </Text>
-                  <Text bold>{map.campaign}</Text>
-                </Text>
-                {map.outcome !== '' && <Text dimColor wrap="wrap">{map.outcome}</Text>}
-              </Box>
-              {map.arcs.map(arc => (
-                <Box flexDirection="column">
-                  <Text wrap="wrap">
-                    <Text bold color={arc.status === 'current' ? 'claude' : arc.status === 'done' ? 'success' : undefined} dimColor={arc.status === 'fog'}>
-                      {arc.status === 'done' ? '✓ ' : arc.status === 'current' ? '▸ ' : '  '}
-                      {arc.name}
-                    </Text>
-                    {arc.villain !== '' && <Text color="error" dimColor={arc.status === 'fog'}> · villain: {arc.villain}{arc.status === 'fog' ? ' (rumored)' : ''}</Text>}
-                    <Text dimColor> · {arc.status === 'next' ? 'foresight' : arc.status}</Text>
-                  </Text>
-                  {arc.status === 'fog' && <Text dimColor>    here be fog</Text>}
-                  {arc.milestones.map(ms => (
-                    <Box flexDirection="column">
-                      <Text wrap="wrap">
-                        <Text color={ms.status === 'reached' ? 'success' : undefined}>    {ms.status === 'reached' ? '✓' : '◇'} {ms.name}</Text>
-                      </Text>
-                      {arc.status === 'current' && ms.check !== '' && <Text dimColor wrap="wrap">      check: {ms.check}</Text>}
-                      {ms.routes.map(r => (
-                        <Text wrap="wrap">
-                          <Text dimColor={!r.chosen}>      {r.chosen ? '▸' : '·'} {r.name}</Text>
-                          {typeof r.odds === 'number' ? (
-                            <Text color={r.odds >= 0.65 ? 'success' : r.odds >= 0.4 ? 'warning' : 'error'}> {pct(r.odds)}</Text>
-                          ) : (
-                            <Text dimColor> sketched</Text>
-                          )}
-                        </Text>
-                      ))}
-                      {linkedQuests(ms.id).slice(-4).map(q => (
-                        <Text wrap="truncate-end">
-                          <Text color={q.outcome === 'victory' ? 'success' : 'error'}>        {q.outcome === 'victory' ? '✓' : '✕'} </Text>
-                          <Text dimColor>{q.quest}</Text>
-                        </Text>
-                      ))}
-                      {c !== null && c.milestone === ms.id && !c.completed && c.quest !== '' && (
-                        <Text wrap="truncate-end">
-                          <Text color="claude">        ▸ </Text>
-                          {c.quest}
-                          {c.questDc > 0 && <Text dimColor> DC {c.questDc}</Text>}
-                        </Text>
-                      )}
-                    </Box>
-                  ))}
-                </Box>
-              ))}
-            </Box>
-          )}
+            {map.outcome !== '' && !narrow && <Text dimColor wrap="wrap">{map.outcome}</Text>}
+          </Box>
+          {roadLine}
+          {chapter}
+          <Box gap={1} flexWrap="wrap">
+            {prev && <Button key="map-prev" label={`◀ ${short(prev.name, narrow ? 8 : 14)}`} variant="secondary" onPress={() => update($, mapFocus, () => prev.id)} />}
+            {arc && currentArc && arc.id !== currentArc.id && (
+              <Button key="map-here" label="◉ Where we are" variant="secondary" onPress={() => update($, mapFocus, () => null)} />
+            )}
+            {next && <Button key="map-next" label={`${short(next.name, narrow ? 8 : 14)} ▶`} variant="secondary" onPress={() => update($, mapFocus, () => next.id)} />}
+          </Box>
+          {!narrow && <Text dimColor>⚑ conquered · ◉ here · ◌ foresight · ░ fog · ⚔ the quest underway</Text>}
         </Box>
       )
     }

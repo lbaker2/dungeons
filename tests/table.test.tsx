@@ -384,7 +384,12 @@ test('the war table keeps planning depth, links quests to milestones, and a mile
     await ui.press({ key: 'tab-map' })
     expect(await ui.find({ type: 'Text', text: /Teams self-serve billing/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /✓ First paid invoice in production/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /here be fog|foresight/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /░/ })).toBeTruthy()
+    // One chapter at a time: the next arc's milestones aren't drawn until you walk there.
+    expect(await ui.find({ type: 'Text', text: /foresight · not rated/ })).toBeFalsy()
+    await ui.press({ key: 'map-next' })
+    expect(await ui.find({ type: 'Text', text: /foresight · not rated/ })).toBeTruthy()
+    await ui.press({ key: 'map-here' })
     await ui.press({ key: 'tab-table' })
     await ui.unmount()
   }

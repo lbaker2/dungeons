@@ -203,6 +203,8 @@ declare module 'claude-code' {
       round: number
       progress: Shaped<Progress>
       sheet: string
+      // The arc the Map tab shows: an arc id, or null for the current arc.
+      mapFocus: string | null
       map: Shaped<CampaignMap | null>
     }
   }
