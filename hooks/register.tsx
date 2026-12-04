@@ -36,7 +36,7 @@ import type {
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
-import { HERALD_LIMITS, composeLetter, letterProblem } from './herald'
+import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
@@ -954,7 +954,7 @@ export const register: Register = (on, options) => {
         'The Herald carries a question to a person, for a fog tile only someone\'s knowledge can settle: the answer isn\'t in Linear, Notion or the repo, so somebody has to be asked, usually on Slack. ' +
         'draft: compose the letter (one question, why it matters, what we know with links, easy answers, a best guess, when it\'s needed). Pass searched, where you looked first, so nobody is asked what\'s already written down. Drafts to the same person go in one letter, three at most. ' +
         'Read the letter to the player word for word. Never send it yourself unasked: send only once the player says send, the way they pick, then call with sent. ' +
-        'answered: record the person\'s reply in their words; it flips the fog tiles it settles. withdraw: drop a question nobody needs answered now. Call with no fields to see what\'s drafted and what\'s awaiting word.',
+        'answered: record the person\'s reply in their words, with the player\'s judgement of it: only a clear answer flips the fog tiles; a partial one thins them; unknown leaves them and can redirect to who would know. withdraw: drop a question nobody needs answered now. Call with no fields to see what\'s drafted and what\'s awaiting word.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -978,7 +978,13 @@ export const register: Register = (on, options) => {
           ids: { type: 'array', items: { type: 'string' }, description: 'For sent: the questions that went out, such as h1 and h2.' },
           id: { type: 'string', description: 'For answered or withdraw: the question.' },
           answer: { type: 'string', description: 'For answered: the reply in the person\'s own words.' },
-          fogStatus: { type: 'string', enum: ['confirmed', 'wrong'], description: 'For answered: whether the reply confirms the fog tiles\' assumption or proves it wrong.' },
+          outcome: {
+            type: 'string',
+            enum: ['clear', 'partial', 'unknown'],
+            description: 'For answered, as the player judges the reply: clear (it settles the question; the fog tiles flip), partial (ambiguous or only part of it; the tiles stay fogged with what was learned), unknown (they didn\'t know; the tiles stay put).',
+          },
+          fogStatus: { type: 'string', enum: ['confirmed', 'wrong'], description: 'For a clear answer: whether it confirms the fog tiles\' assumption or proves it wrong.' },
+          redirect: { type: 'string', description: 'For unknown: who they said would know. The question is drafted again for that person.' },
           recorded: { type: 'string', description: 'For answered: where the answer was written back (a Linear comment, a Notion page), once it was.' },
           reason: { type: 'string', description: 'For withdraw: why.' },
         },
@@ -2124,34 +2130,73 @@ export const register: Register = (on, options) => {
       const id = str(a.id, 20)
       const d = all.find(x => x.id === id)
       if (!d) return { result: `No question ${id || '(none given)'}. Awaiting word: ${all.filter(x => x.status === 'sent').map(x => x.id).join(', ') || 'none'}.` }
+      const recorded = str(a.recorded, 200)
+      // Already answered: this call only notes where the answer was written back.
+      if (d.status === 'answered') {
+        if (!recorded) return { result: `${id} is already answered (${d.outcome ?? 'clear'}): ${d.answer}` }
+        await saveAll(all.map(x => (x.id === id ? { ...x, recorded } : x)))
+        await log($, 'Herald', 'campaign', `wrote ${d.to}'s answer back to ${recorded}`)
+        return { result: `Recorded at ${recorded}. Nobody has to ask again.` }
+      }
       const answer = str(a.answer, L.answer)
       if (!answer) return { result: 'Record the reply in their own words.' }
-      const recorded = str(a.recorded, 200)
-      await saveAll(all.map(x => (x.id === id ? { ...x, status: 'answered' as const, answer, recorded: recorded || x.recorded, at: Date.now() } : x)))
-      const flips: string[] = []
-      if (c && d.fog.length) {
-        const status: FogTile['status'] = a.fogStatus === 'wrong' ? 'wrong' : 'confirmed'
+      const outcome = a.outcome === 'clear' || a.outcome === 'partial' || a.outcome === 'unknown' ? a.outcome : ''
+      if (!outcome)
+        return {
+          result:
+            `Nothing recorded yet. Show the player ${d.to}'s reply and ask them to judge it: does it settle the question (clear), only part of it or ambiguously (partial), or did ${d.to} not know (unknown)? ` +
+            'Then call answered again with their outcome. A vague reply read as a yes is how fog creeps back.',
+        }
+      if (outcome === 'clear' && a.fogStatus !== 'confirmed' && a.fogStatus !== 'wrong')
+        return { result: 'A clear answer needs fogStatus: does it confirm the assumption, or prove it wrong? Ask the player if it isn\'t plain.' }
+      const redirect = outcome === 'unknown' ? str(a.redirect, 60) : ''
+      await saveAll(all.map(x => (x.id === id ? { ...x, status: 'answered' as const, outcome, answer, recorded: recorded || x.recorded, at: Date.now() } : x)))
+
+      // Clear: the tiles flip. Partial: they stay fogged, thinner, with what was learned. Unknown: they stay put.
+      const touched: string[] = []
+      if (c && d.fog.length && outcome !== 'unknown') {
+        const status: FogTile['status'] = outcome === 'clear' ? (a.fogStatus === 'wrong' ? 'wrong' : 'confirmed') : 'hidden'
         const fog = c.fog.map(t => {
           if (!d.fog.includes(t.id) || t.status !== 'hidden') return t
-          flips.push(`${t.id} ${status}`)
-          return { ...t, status, text: cut(`${t.text} (${d.to}: ${answer})`, 300) }
+          touched.push(outcome === 'clear' ? `${t.id} ${status}` : t.id)
+          return { ...t, status, text: cut(`${t.text} (${d.to}${outcome === 'partial' ? ', in part' : ''}: ${answer})`, 300) }
         })
-        if (flips.length) await update($, campaign, x => (x ? { ...x, fog } : x))
+        if (touched.length) await update($, campaign, x => (x ? { ...x, fog } : x))
       }
+
+      // Unknown, with a name: the question rides on to whoever they pointed to, as a draft for the player to approve.
+      let rerouted: Dispatch | null = null
+      if (redirect) {
+        let n = 1
+        const now = (await read($, progress)).heralds ?? []
+        while (now.some(x => x.id === `h${n}`)) n += 1
+        rerouted = { ...d, id: `h${n}`, to: redirect, where: 'DM', status: 'drafted', outcome: undefined, answer: '', recorded: '', known: cut(`${d.known ? `${d.known} ` : ''}${firstName(d.to) || d.to} pointed us to you.`, L.known), at: Date.now() }
+        await saveAll([...now, rerouted])
+      }
+
       openPane($)
-      await log($, 'Herald', 'campaign', `brought word from ${d.to}: ${answer}${flips.length ? ` (fog ${flips.join(', ')})` : ''}`)
-      return {
-        result: [
-          `Word from ${d.to} on ${d.id}: ${answer}`,
-          flips.length ? `Fog tiles flipped: ${flips.join(', ')}.` : d.fog.length ? 'Its fog tiles were already settled or belong to another quest.' : '',
+      const verdict = outcome === 'clear' ? 'a clear answer' : outcome === 'partial' ? 'part of an answer' : 'no answer'
+      await log($, 'Herald', 'campaign', `brought ${verdict} from ${d.to}: ${answer}${touched.length ? ` (fog ${touched.join(', ')})` : ''}${rerouted ? `; rides on to ${redirect}` : ''}`)
+      const lines: string[] = [`Word from ${d.to} on ${d.id} (${outcome}): ${answer}`]
+      if (outcome === 'clear') {
+        lines.push(touched.length ? `Fog tiles flipped: ${touched.join(', ')}.` : d.fog.length ? 'Its fog tiles were already settled or belong to another quest.' : '')
+        lines.push(
           recorded
             ? `Recorded at ${recorded}.`
-            : 'So nobody has to ask again, offer to write the answer back where the question came from (a comment on the Linear ticket, a line in the Notion page), with the player\'s yes. Then call answered again with recorded.',
-          'If the answer makes a later milestone easier, it may be a key (keyring).',
-        ]
-          .filter(Boolean)
-          .join('\n'),
+            : 'So nobody has to ask again, offer to write the answer back where the question came from (a comment on the Linear issue, a line in the Notion page), with the player\'s yes. Then call answered with the id and recorded.',
+        )
+        lines.push('If the answer makes a later milestone easier, it may be a key (keyring).')
+      } else if (outcome === 'partial') {
+        lines.push(touched.length ? `The fog thins but holds: ${touched.join(', ')} stay hidden, with what was learned.` : '')
+        lines.push(`Offer the player one sharper follow-up for ${d.to}, narrowed by what they said (draft it with herald), or a quick call if it needs a conversation. Rooms that hang on it still wait or roll with disadvantage.`)
+      } else if (rerouted) {
+        lines.push(`The fog holds. ${rerouted.id} is drafted for ${redirect}, the person ${d.to} pointed to, with the same question:`)
+        lines.push('---', composeLetter([rerouted]), '---')
+        lines.push(`Show the player the letter and send it only on their yes, then call herald with action sent and ids ["${rerouted.id}"].`)
+      } else {
+        lines.push(`The fog holds. Ask the player who would know, and draft the question for that person with herald. If nobody knows, it may be a decision for the player to make, not a fact to find.`)
       }
+      return { result: lines.filter(Boolean).join('\n') }
     }
 
     if (action === 'withdraw') {

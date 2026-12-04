@@ -5,7 +5,7 @@ Claude Code updates an installed plugin only when this version changes, so every
 ## 0.4.0 (2026-12-04)
 
 **New**
-- **The Herald**, for fog only a person can settle. It searches Linear, Notion and the repo first, and if the answer isn't written down it drafts one short letter: the question, why it matters, what's known with links, easy answers, a best guess and when it's needed. Questions to the same person share a letter, three at most. You approve every letter before it's sent from your account; the table shows what's awaiting word, and the reply flips the fog tiles it settles. `/dungeons:herald`, the `herald` tool and the Herald's player sheet.
+- **The Herald**, for fog only a person can settle. It searches Linear, Notion and the repo first, and if the answer isn't written down it drafts one short letter: the question, why it matters, what's known with links, easy answers, a best guess and when it's needed. Questions to the same person share a letter, three at most. You approve every letter before it's sent from your account, and the table shows what's awaiting word. You judge each reply: only a clear answer flips the fog; a partial one thins it and invites a sharper follow-up; an "I don't know" leaves it and can ride on to whoever they named. `/dungeons:herald`, the `herald` tool and the Herald's player sheet.
 
 ## 0.3.1 (2026-12-03)
 

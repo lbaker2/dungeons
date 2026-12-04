@@ -138,6 +138,8 @@ export type Dispatch = {
   fog: string[]
   quest: string
   status: 'drafted' | 'sent' | 'answered' | 'withdrawn'
+  // How the player judged the reply: only a clear one settles the fog.
+  outcome?: 'clear' | 'partial' | 'unknown'
   answer: string
   // Where the answer was written back, so nobody asks again.
   recorded: string

@@ -212,7 +212,7 @@ The Hermit (level 2 and up) is the Socratic method with a long beard: it answers
 
 Some fog no scout can clear: the answer is in someone's head, not in Linear, Notion or the repo. The Herald (every level) carries the question, so it costs the person a minute, not an afternoon. It searches your docs first and comes back with the answer if it's written down. If it isn't, it drafts a short letter with one question, why it matters in a sentence, what's already known with links to dig into, easy answers to pick from, a best guess a thumbs-up can confirm, and when it's needed. Questions to the same person go in one letter, three at most; more than that, and it suggests a call.
 
-You read every letter before it goes, and it's sent from your account only on your yes, through Slack if it's connected or by you pasting it. The fog tile shows ✉ awaiting on the table, the party works other rooms meanwhile, and the reply flips the tile. Then the DM offers to write the answer back to the Linear issue or Notion page, so nobody has to ask again.
+You read every letter before it goes, and it's sent from your account only on your yes, through Slack if it's connected or by you pasting it. The fog tile shows ✉ awaiting on the table and the party works other rooms meanwhile. When word comes back, you judge it, not the party: a **clear** answer flips the tile, and the DM offers to write it back to the Linear issue or Notion page so nobody has to ask again; a **partial** or ambiguous one leaves the tile fogged with what was learned, and the Herald offers one sharper follow-up or a call; an **unknown** leaves it put, and if they named who would know, the question is drafted for that person.
 
 ## Buffs
 

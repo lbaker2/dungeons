@@ -818,13 +818,34 @@ test('the Herald drafts one short letter per person, waits for the send, and the
   expect(await ui.find({ type: 'Text', text: /2 awaiting word/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /✉ awaiting @dana.k/ })).toBeTruthy()
 
-  const word = await call({ action: 'answered', id: 'h1', answer: 'Prorate now, always.', fogStatus: 'confirmed' })
+  // A reply is judged before it counts: a vague one never flips the fog.
+  expect(await call({ action: 'answered', id: 'h1', answer: 'Probably prorate?' })).toMatch(/ask them to judge it/)
+  const vague = await call({ action: 'answered', id: 'h1', answer: 'Prorate for monthly plans; annual I am not sure.', outcome: 'partial' })
+  expect(vague).toMatch(/The fog thins but holds: f1 stay hidden/)
+  expect(vague).toMatch(/sharper follow-up/)
+  let state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(state).toMatch(/2 hidden, 0 confirmed/)
+
+  const follow = await call({ action: 'draft', to: '@dana.k', question: 'For annual plans, do mid-cycle upgrades prorate too?', why: 'Monthly is settled; annual decides the last checkout branch.', neededBy: 'Friday', searched: 'Dana’s reply', fog: ['f1'] })
+  expect(follow).toMatch(/h3 is drafted/)
+  await call({ action: 'sent', ids: ['h3'] })
+  expect(await call({ action: 'answered', id: 'h3', answer: 'Yes, annual too.', outcome: 'clear' })).toMatch(/needs fogStatus/)
+  const word = await call({ action: 'answered', id: 'h3', answer: 'Yes, annual too.', outcome: 'clear', fogStatus: 'confirmed' })
   expect(word).toMatch(/Fog tiles flipped: f1 confirmed/)
   expect(word).toMatch(/write the answer back/)
-  const state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(await call({ action: 'answered', id: 'h3', recorded: 'BILL-142 comment' })).toMatch(/Recorded at BILL-142 comment/)
+  state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
   expect(state).toMatch(/1 hidden, 1 confirmed/)
 
-  expect(await call({ action: 'withdraw', id: 'h2', reason: 'Seats are out of scope' })).toMatch(/already sent: let @Dana.K know/)
+  // "I don't know" leaves the fog alone and rides on to whoever they named, as a draft.
+  const dunno = await call({ action: 'answered', id: 'h2', answer: 'No idea, ask Priya in finance.', outcome: 'unknown', redirect: 'Priya' })
+  expect(dunno).toMatch(/The fog holds\. h4 is drafted for Priya/)
+  expect(dunno).toMatch(/Hi Priya, a quick question/)
+  expect(dunno).toMatch(/Dana pointed us to you/)
+  state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(state).toMatch(/1 hidden, 1 confirmed/)
+
+  expect(await call({ action: 'withdraw', id: 'h4', reason: 'Seats are out of scope' })).toMatch(/h4 withdrawn\.$/)
   expect(await call({})).toMatch(/no questions out/)
   await ui.unmount()
 })
