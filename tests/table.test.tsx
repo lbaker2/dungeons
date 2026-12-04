@@ -853,3 +853,67 @@ test('the Herald drafts one short letter per person, waits for the send, and the
   expect(await call({})).toMatch(/no questions out/)
   await ui.unmount()
 })
+
+test('the boss rolls once at the quest\'s own DC, and its dice never call a retreat (#4, #5)', async ($, on) => {
+  const clock = engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Fix the flaky export', questDc: 12, stage: 'boss' } as never)
+  const roll = async (args: Record<string, unknown>) => {
+    const p = $.tool.call({ tool: 'mcp__dungeons__roll_check', ...args } as never)
+    await clock.advance(5000)
+    return String((await p).result)
+  }
+  const retreats = async () => /Retreats: (\d+)/.exec(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result))?.[1]
+
+  // Asked for DC 15, rolled at the quest's DC 12, with odds no party could meet.
+  const hard = [-10, -10, -10].map(value => ({ label: 'Blockers', value }))
+  const first = await roll({ action: 'Boss fight', roller: 'Boss', dc: 15, modifiers: hard })
+  expect(first).toMatch(/vs DC 12/)
+  expect(first).toMatch(/The boss's DC is the quest's own, DC 12 \(not the 15 asked for\)/)
+  expect(first).not.toMatch(/Fall back to the last save point/)
+  if (!/Natural (1|20)/.test(first)) expect(first).toMatch(/A heavy blow, but no retreat/)
+  expect(await retreats()).toBe('0')
+
+  // The re-check after fixes doesn't roll.
+  expect(await roll({ action: 'Boss fight re-check', roller: 'Boss', dc: 15 })).toMatch(/No roll: the boss rolls once per fight/)
+
+  // The player's ruling lands in the ledger as a ruling.
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', ruling: 'The boss confirmed every finding fixed, so we go to town.' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /⚖ the player ruled: The boss confirmed every finding fixed/ })).toBeTruthy()
+  await ui.unmount()
+
+  // A new boss fight gets its roll back.
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'boss' } as never)
+  expect(await roll({ action: 'Boss fight', roller: 'Boss', dc: 12 })).toMatch(/vs DC 12/)
+})
+
+test('the ledger file is written in the project the session started in, and a failed write says so once (#6)', async ($, on) => {
+  engine(on)
+  const writes: string[] = []
+  let failing = false
+  on('fs.write', (_, e) => {
+    const path = (e as { path: string }).path
+    if (failing && path.endsWith('ledger.md')) throw new Error('EACCES: permission denied')
+    writes.push(path)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Stripe billing', stage: 'tavern' } as never)
+  expect(writes).toContain('/repo/.dungeons/ledger.md')
+  expect(writes.some(w => w === '.dungeons/ledger.md')).toBe(false)
+
+  failing = true
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'muster' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'scout' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /ledger\.md stopped updating \(\/repo\/\.dungeons\/ledger\.md: .+\)\. The ledger here is current/ })).toBeTruthy()
+
+  failing = false
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl', note: 'back on track' } as never)
+  expect(await ui.find({ type: 'Text', text: /Also written to \.dungeons\/ledger\.md/ })).toBeTruthy()
+  await ui.unmount()
+})

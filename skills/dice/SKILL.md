@@ -50,6 +50,8 @@ Each modifier needs a short label the player can read. Typical values:
 | Miss by 5+ | Retreat | Fall back to the last save point and pick another path. |
 | Natural 1 | A fog tile flips | An assumption was wrong. Name it, mark it wrong, go back to the tavern. |
 
+**The boss is different.** At the boss stage the dice decide costs only: the boss rolls once per fight at the quest's own DC, and a miss by 5 or more means an extra saving throw, not a retreat (dungeons:boss-fight).
+
 ## Rules of the table
 
 - Roll before acting, never after, and never re-roll a result you don't like.

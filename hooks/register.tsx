@@ -79,11 +79,16 @@ const progress = atom({ plugin: 'dungeons', key: 'progress' } as const, blankPro
 const campaignMap = atom({ plugin: 'dungeons', key: 'map' } as const, null, { shape: 'map-1' })
 const sheet = atom({ plugin: 'dungeons', key: 'sheet' } as const, 'fighter')
 const mapFocus = atom({ plugin: 'dungeons', key: 'mapFocus' } as const, null as string | null)
+// Why the ledger file stopped updating, shown once on the table; null while it's current.
+const ledgerFileError = atom({ plugin: 'dungeons', key: 'ledgerFileError' } as const, null as string | null)
 
 const PANE = 'dungeons-table'
 const PLUGIN = 'dungeons'
 const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
 const LEDGER_FILE = '.dungeons/ledger.md'
+// The project's files are written under the folder the session started in, not
+// wherever a shell has wandered since (a worktree inside the project, say).
+const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
 const ORACLE_VISITS = 3
 // The crystal ball's seer. Jev when the player set an endpoint and token; a
 // fallback agent otherwise. Set from the plugin's options at load.
@@ -372,12 +377,12 @@ async function appendCalibration($: EngineInterface, records: CalRecord[]): Prom
   if (records.length === 0) return
   let prior = ''
   try {
-    prior = await $.fs.read(CALIBRATION_FILE)
+    prior = await $.fs.read(inProject(CALIBRATION_FILE))
   } catch {
     prior = ''
   }
   try {
-    await $.fs.write(CALIBRATION_FILE, prior + records.map(r => JSON.stringify(r)).join('\n') + '\n')
+    await $.fs.write(inProject(CALIBRATION_FILE), prior + records.map(r => JSON.stringify(r)).join('\n') + '\n')
   } catch {
     // The record still lives in the store.
   }
@@ -500,11 +505,11 @@ async function writeMapFile($: EngineInterface): Promise<void> {
     bosses: (prog.bosses ?? []).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, lore: b.lore ?? '', status: b.status, note: b.note })),
   }
   try {
-    await $.fs.write(MAP_FILE, renderMapHtml(data))
+    await $.fs.write(inProject(MAP_FILE), renderMapHtml(data))
     // For sharing as a Claude artifact (dungeons:share-map): the campaign as
     // data, and the page that reads it from the artifact's database.
-    await $.fs.write(MAP_DATA_FILE, JSON.stringify(data))
-    await $.fs.write(MAP_SHARE_FILE, renderSharedMapPage(map.campaign))
+    await $.fs.write(inProject(MAP_DATA_FILE), JSON.stringify(data))
+    await $.fs.write(inProject(MAP_SHARE_FILE), renderSharedMapPage(map.campaign))
   } catch {
     // The map in the pane still works.
   }
@@ -526,10 +531,26 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
     }
     lines.push(`- \`${entry.time}\` **${entry.actor}** · ${entry.text}`)
   }
-  try {
-    await $.fs.write(LEDGER_FILE, `${lines.join('\n')}\n`)
-  } catch {
-    // The ledger still lives in the pane and the store.
+  const text = `${lines.join('\n')}\n`
+  const path = inProject(LEDGER_FILE)
+  let failure = ''
+  // One retry: a write can collide with another of this session's own (EBUSY).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await $.fs.write(path, text)
+      failure = ''
+      break
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err)
+    }
+  }
+  const was = await read($, ledgerFileError)
+  if (failure && !was) {
+    // The ledger still lives in the pane and the store; say once that the file is stale.
+    await update($, ledgerFileError, () => cut(`${path}: ${failure}`, 200))
+    $.ui.toast(`dungeons: couldn't write ${LEDGER_FILE}, so the file is behind. The ledger on the table is current.`)
+  } else if (!failure && was) {
+    await update($, ledgerFileError, () => null)
   }
 }
 
@@ -1120,6 +1141,10 @@ export const register: Register = (on, options) => {
             enum: ['build', 'plan'],
             description: 'build (the default): the crawl builds the rooms. plan: the deliverable is a plan, such as drafted and filed tickets; the rooms are planning steps, and each ticket gets its own quest, muster and ready check when it\'s built.',
           },
+          ruling: {
+            type: 'string',
+            description: 'The player\'s ruling where the rules or the dice conflict with the evidence, in their words with their reason, such as "the boss confirmed every finding fixed, so we go to town". Recorded in the ledger as a ruling, not a note.',
+          },
           fixRetreats: {
             type: 'object',
             description: 'Correct a miscounted retreat count, such as a side task\'s retreat recorded on the quest. Needs a reason; it lands in the ledger.',
@@ -1193,7 +1218,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'dungeon-map' }, async $ => {
     if ((await read($, campaignMap)) === null) return { text: 'There is no campaign map yet. Draw one at the war table: /dungeons:war-table.' }
     await writeMapFile($)
-    const path = cwd ? `${cwd}/${MAP_FILE}` : MAP_FILE
+    const path = inProject(MAP_FILE)
     try {
       const { platform } = await $.session.info()
       const opener = platform === 'macos' ? 'open' : platform === 'windows' ? 'explorer' : 'xdg-open'
@@ -1216,7 +1241,17 @@ export const register: Register = (on, options) => {
     const a = e as unknown as Record<string, unknown>
     const action = str(a.action, 120) || 'a check'
     const roller = titleCase(classKey(str(a.roller, 40) || 'DM'))
-    const dc = clampInt(a.dc, 1, 30, 15)
+    const asked = clampInt(a.dc, 1, 30, 15)
+    const cNow = await read($, campaign)
+    // The boss's roll: its DC is the quest's own, it rolls once per fight, and it
+    // never sends the party back past work (#4, #5).
+    const isBoss = roller === 'Boss' || (cNow?.stage === 'boss' && /\bboss\b/i.test(action))
+    if (isBoss && cNow?.bossRolled)
+      return {
+        result:
+          'No roll: the boss rolls once per fight, on its first review. On a re-check, its verdict on the findings decides the stage: when the blockers are slain and the should-fix rounds are spent, return to town (dungeons:town). A finding still open goes back to the loot table.',
+      }
+    const dc = isBoss && cNow && cNow.questDc > 0 ? cNow.questDc : asked
     const modifiers = modsOf(a.modifiers)
     const load = await loadoutOf($)
     const mod = sumMods(modifiers, load)
@@ -1236,7 +1271,9 @@ export const register: Register = (on, options) => {
     const dice = edge === 'none' ? [d20()] : [d20(), d20()]
     const natural = edge === 'advantage' ? Math.max(...dice) : edge === 'disadvantage' ? Math.min(...dice) : (dice[0] ?? 1)
     const total = natural + mod
-    const outcome = outcomeOf(natural, total, dc)
+    const rolled = outcomeOf(natural, total, dc)
+    // The boss's dice decide costs, never a retreat past the party's own save points.
+    const outcome: Outcome = isBoss && rolled === 'retreat' ? 'cost' : rolled
     const roll: Roll = {
       id: e.tool_use_id ?? String(await $.clock.now()),
       action,
@@ -1265,19 +1302,32 @@ export const register: Register = (on, options) => {
     if (outcome === 'retreat' && rollFor === 'quest') {
       await update($, campaign, c => (c ? { ...c, retreats: c.retreats + 1, pendingRetreat: true } : c))
     }
+    if (isBoss) await update($, campaign, c => (c ? { ...c, bossRolled: true } : c))
 
-    const { title, guide } = OUTCOME_TEXT[outcome]
+    const { title, guide: plainGuide } = OUTCOME_TEXT[outcome]
+    const guide = !isBoss
+      ? plainGuide
+      : rolled === 'retreat'
+        ? `A heavy blow, but no retreat: the boss's roll decides costs, never a fall back past work the party built. Triage the findings into the loot table, fix the blockers, add one extra saving throw on the area the boss hit hardest, and name it. The boss re-checks the findings without rolling again. Only the player can call a retreat (campaign_update retreat).`
+        : outcome === 'fumble'
+          ? 'A natural 1: the boss exposed an assumption that was wrong. Name the fog tile and mark it wrong. The player decides whether to fix it in place or go back to the tavern; there is no automatic retreat at the boss.'
+          : outcome === 'cost'
+            ? 'Triage the findings into the loot table and add one extra saving throw or a side quest, and say which. The boss re-checks the findings without rolling again.'
+            : 'Triage the findings into the loot table: blockers must be slain, should-fix gets two rounds, nits become side quests. The boss re-checks the findings without rolling again.'
     const diceText = dice.length === 2 ? `rolled ${dice[0]} and ${dice[1]}, kept ${natural}` : `rolled ${natural}`
     const side = rollFor === 'quest' ? '' : ` (side task: ${rollFor})`
     await log($, roller, 'roll', `rolled for **${action}**${side}: ${diceText} ${signed(mod)} = ${total} vs DC ${dc} (${pct(odds)} odds) → ${title}`)
 
     const text = [
       `${title} ${roller} ${diceText} ${signed(mod)} = ${total} vs DC ${dc}. The odds were ${pct(odds)}${edge !== 'none' ? ` with ${edge}` : ''}.`,
+      isBoss && dc !== asked ? `The boss's DC is the quest's own, DC ${dc} (not the ${asked} asked for).` : '',
       idle.length ? `Not counted, because nobody carries the skill: ${idle.map(m => `${signed(m.value)} ${m.label} (${m.skill})`).join(', ')}.` : '',
       rollFor === 'quest'
         ? `Next: ${guide}`
         : `Next: this roll was for a side task (${rollFor}), so the quest doesn't retreat and its count doesn't change. ${SIDE_GUIDE[rollFor] ?? ''} Don't record it with campaign_update retreat.`,
-    ].join('\n')
+    ]
+      .filter(Boolean)
+      .join('\n')
 
     return { result: text }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
@@ -1348,6 +1398,7 @@ export const register: Register = (on, options) => {
       c.resolved = []
       c.retreats = 0
       c.pendingRetreat = false
+      c.bossRolled = false
       c.questKind = 'build'
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
@@ -1383,6 +1434,8 @@ export const register: Register = (on, options) => {
         c.pendingRetreat = false
       }
     }
+    const ruling = str(a.ruling, 300)
+    if (ruling) notes.push(`⚖ the player ruled: ${ruling}`)
     const win = str(a.winCondition, 240)
     if (win && win !== c.winCondition) {
       c.winCondition = win
@@ -1392,6 +1445,8 @@ export const register: Register = (on, options) => {
     if (stage && stage.id !== c.stage) {
       c.stage = stage.id
       notes.push(`moved the party to **${stage.name}**`)
+      // A new boss fight gets its one roll.
+      if (stage.id === 'boss') c.bossRolled = false
       if (stage.id === 'crawl' && !(c.readiness?.ready ?? false)) {
         warnings.push('The party is in the crawl without a passed ready check. The Fighter can\'t be dispatched until the Wizard records the rooms (plan_rooms) and the Fighter passes the ready check, or the player waves it through.')
       }
@@ -2590,6 +2645,7 @@ export const register: Register = (on, options) => {
     const pathList = await read($, paths)
     const spinning = await read($, tumble)
     const entries = await read($, ledger)
+    const fileError = await read($, ledgerFileError)
     const roundNow = await read($, round)
     const prog = await read($, progress)
     const lvl = levelOf(prog.xp)
@@ -3128,7 +3184,13 @@ export const register: Register = (on, options) => {
               )
             })}
           </Box>
-          <Text dimColor>Also written to {LEDGER_FILE}</Text>
+          {fileError ? (
+            <Text color="warning" wrap="wrap">
+              ⚠ {LEDGER_FILE} stopped updating ({fileError}). The ledger here is current.
+            </Text>
+          ) : (
+            <Text dimColor>Also written to {LEDGER_FILE}</Text>
+          )}
         </Box>
       )
     }

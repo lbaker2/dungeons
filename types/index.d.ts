@@ -21,6 +21,8 @@ export type Campaign = {
   retreats: number
   // A quest roll called a retreat that the DM hasn't recorded yet, so recording it doesn't count twice.
   pendingRetreat: boolean
+  // The boss rolls once per fight: set when it has, cleared when the party enters the boss stage again.
+  bossRolled?: boolean
   // build: the crawl builds the rooms. plan: the crawl writes and files a plan; its tickets are built in later quests.
   questKind: QuestKind
   oracleVisits: number
@@ -266,6 +268,8 @@ declare module 'claude-code' {
       sheet: string
       // The arc the Map tab shows: an arc id, or null for the current arc.
       mapFocus: string | null
+      // Why .dungeons/ledger.md stopped updating, or null while it's current.
+      ledgerFileError: string | null
       map: Shaped<CampaignMap | null>
     }
   }

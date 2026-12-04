@@ -2,6 +2,16 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.4.2 (2026-12-04)
+
+**Fixed**
+- **The boss can't undo verified work** (#4). The boss rolls once per fight, on its first review; re-checks after fixes don't roll, and its verdict on the findings decides the stage. A miss by 5 or more at the boss is a heavy blow (an extra saving throw on the area it hit), never a retreat past the party's save points, and it doesn't count as a lost attempt.
+- **The boss's DC is the quest's own** (#5), set by the plugin, instead of a fixed DC 15 that could sit above the party's level cap.
+- **The ledger file keeps up** (#6). `.dungeons/` files are written under the folder the session started in, even after the shell moves into a worktree, and a failed ledger write is retried once and then reported on the table, instead of being swallowed.
+
+**New**
+- `campaign_update` takes a `ruling`: the player's call where the rules and the evidence disagree, kept in the ledger as a ruling.
+
 ## 0.4.1 (2026-12-04)
 
 **Changed**
