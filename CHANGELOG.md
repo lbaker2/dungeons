@@ -2,6 +2,20 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.3.0 (2026-12-03)
+
+**New**
+- **The illustrated map**: `/dungeon-map` opens the campaign in your browser as a misty landscape in perspective, with keeps for milestones, cloud banks over the arcs in fog, a compass bar, and a panel for each milestone's roads, quests and foes. It's written to `.dungeons/map.html` and redraws as the campaign moves.
+- **Shared maps**: `/dungeons:share-map` publishes the map as a Claude artifact, private until you share it, and pushes the campaign to it after milestones and quest results so watchers see it redraw.
+- **Odds on every milestone**, on both maps, with ⚠ when even the easiest road is above the party's level.
+- **Odds that move with your loadout**: evidence can name the skill it depends on, and counts only while the party carries it (one more if attuned, −1 if flagged). The maps show what an unequipped skill would buy. The Wizard is briefed with the party's loadout and each skill's record.
+- **The big boss** waits at the end of the road, past the fog.
+- **Mini bosses**: hard problems a quest reveals at a milestone, shown standing until a quest beats them.
+- **Keys**: what you learn or build now that opens a later door, with evidence and a +1 to +3 bonus on every road and room behind it.
+- **Lore names**: arcs, milestones, villains and bosses get names from the campaign's world, with the real names beneath.
+
+**To update**: `claude plugin update dungeons`, then start a new session.
+
 ## 0.2.0 (2026-12-03)
 
 **New**
