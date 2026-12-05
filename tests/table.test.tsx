@@ -577,6 +577,8 @@ test('Jev reads through TypeSafe with the key fetched from a keyring command, on
   let body = ''
   let lookups = 0
   on('process.run', (_, e) => {
+    // git, finding which repository holds the party, isn't a key lookup.
+    if (e.argv[0] === 'git') return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false, isStderrTruncated: false } }
     lookups += 1
     expect(e.argv).toEqual(['sh', '-c', 'op read op://Private/TypeSafe/credential'])
     return { value: { exitCode: 0, stdout: 'ts-key-123\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -1020,5 +1022,39 @@ test('a fresh Fighter per room, and the party rests between rooms with the Bard\
   await ui.press({ key: 'tab-ledger' })
   expect(await ui.find({ type: 'Text', text: /short rest after room 1, Invite endpoint/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /a fresh Fighter enters room 2 of 3/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('the party lives with the repository: a worktree or subfolder finds it, and a fresh record never overwrites it', async ($, on) => {
+  const veteran = { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] }
+  engine(on, { 'progress:/code/app': veteran, 'progress:/code/app/.claude/worktrees/w1': { xp: 0, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  on('process.run', (_, e) => {
+    const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    const dir = e.argv[2] ?? ''
+    if (e.argv[0] === 'git' && e.argv.includes('--git-common-dir')) return ok(dir.startsWith('/code/app') ? '/code/app/.git\n' : '')
+    if (e.argv[0] === 'git' && e.argv.includes('get-url')) return ok('git@github.com:law/app.git\n')
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // The session starts in a worktree of the repository.
+  await $.session.start({ cwd: '/code/app/.claude/worktrees/w2', surface: 'terminal', isInteractive: true })
+  const state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites' } as never)).result)
+  expect(state).toMatch(/Party level 3 \(Veteran\), 400 XP/)
+  // A session in a subfolder of the same repository finds the same party.
+  await $.session.start({ cwd: '/code/app/packages/web', surface: 'terminal', isInteractive: true })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)).toMatch(/Party level 3 \(Veteran\), 400 XP/)
+})
+
+test('a party kept under an old folder key is found and brought to the repository', async ($, on) => {
+  engine(on, { 'progress:/code/app/services/billing': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  on('process.run', (_, e) => {
+    const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[0] === 'git' && e.argv.includes('--git-common-dir')) return ok('/code/app/.git\n')
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ cwd: '/code/app', surface: 'terminal', isInteractive: true })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites' } as never)).result)).toMatch(/Party level 3 \(Veteran\), 400 XP/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /found the party's record under \/code\/app\/services\/billing and brought it here: level 3, 400 XP/ })).toBeTruthy()
   await ui.unmount()
 })

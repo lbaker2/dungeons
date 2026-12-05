@@ -277,6 +277,13 @@ const EDGE_SCHEMA = {
 // ---------------------------------------------------------------------------
 
 let cwd = ''
+// Where the party's record is kept: the repository, not the folder the session
+// happened to start in, so a worktree or a subfolder of the same repository
+// finds the same party. Falls back to the folder outside git.
+let partyHome = ''
+// Set once the stored record has been read at session start; until then
+// nothing is written, so a failed read can never overwrite the party.
+let loaded = false
 // Questions taken up the mountain, in order, waiting for the Oracle's answer.
 const pendingQuestions: string[] = []
 
@@ -390,8 +397,30 @@ async function appendCalibration($: EngineInterface, records: CalRecord[]): Prom
   }
 }
 
-function storeKey(name: string): string {
-  return `${name}:${cwd}`
+function storeKey(name: string, home = partyHome || cwd): string {
+  return `${name}:${home}`
+}
+
+// The repository a folder belongs to: the folder holding its shared .git,
+// the same for every worktree and subfolder of it. '' when it isn't one.
+async function repoRemote($: EngineInterface, dir: string): Promise<string> {
+  try {
+    const run = await $.process.run(['git', '-C', dir, 'remote', 'get-url', 'origin'], { timeoutMs: 5000 })
+    return run.exitCode === 0 ? (run.stdout.split('\n')[0] ?? '').trim().replace(/\.git$/, '') : ''
+  } catch {
+    return ''
+  }
+}
+
+async function repoHome($: EngineInterface, dir: string): Promise<string> {
+  try {
+    const run = await $.process.run(['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeoutMs: 5000 })
+    const common = run.exitCode === 0 ? (run.stdout.split('\n')[0] ?? '').trim() : ''
+    if (!common) return ''
+    return common.replace(/\/+$/, '').replace(/\/\.git$/, '') || common
+  } catch {
+    return ''
+  }
 }
 
 function blankCampaign(): Campaign {
@@ -461,8 +490,20 @@ async function refreshOdds($: EngineInterface): Promise<void> {
 }
 
 async function persist($: EngineInterface): Promise<void> {
-  if (!cwd) return
+  if (!cwd || !loaded) return
   await refreshOdds($)
+  // A party never loses XP. If the record already stored is further along than
+  // the one in hand, it was missed at load: bring it back rather than overwrite it.
+  try {
+    const stored = (await $.store.get(storeKey('progress'))) as Partial<Progress> | undefined
+    const mine = await read($, progress)
+    if (stored && typeof stored === 'object' && typeof stored.xp === 'number' && stored.xp > mine.xp) {
+      await update($, progress, () => ({ ...blankProgress(), ...stored }))
+    }
+  } catch {
+    // Read failed: write nothing over the party this time.
+    return
+  }
   await $.store.set(storeKey('campaign'), await read($, campaign))
   await $.store.set(storeKey('rolls'), (await read($, rolls)).slice(-50))
   await $.store.set(storeKey('ledger'), (await read($, ledger)).slice(-500))
@@ -655,13 +696,54 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    const [c, r, l, pr, mp] = scrub(await Promise.all([
-      $.store.get(storeKey('campaign')),
-      $.store.get(storeKey('rolls')),
-      $.store.get(storeKey('ledger')),
-      $.store.get(storeKey('progress')),
-      $.store.get(storeKey('map')),
-    ]))
+    loaded = false
+    partyHome = (await repoHome($, cwd)) || cwd
+    const readAt = (home: string) =>
+      Promise.all([
+        $.store.get(storeKey('campaign', home)),
+        $.store.get(storeKey('rolls', home)),
+        $.store.get(storeKey('ledger', home)),
+        $.store.get(storeKey('progress', home)),
+        $.store.get(storeKey('map', home)),
+      ])
+    let found: unknown[]
+    try {
+      found = await readAt(partyHome)
+    } catch {
+      // The store couldn't be read: play on, but write nothing over the party.
+      found = []
+    }
+    // Look for the party elsewhere: records kept under this repository's other
+    // folders (an older plugin keyed them by folder), or its worktrees. The one
+    // furthest along wins, so a fresh level 1 never hides a seasoned party.
+    let movedFrom = ''
+    try {
+      const xpOf = (v: unknown) => (v && typeof v === 'object' && typeof (v as Progress).xp === 'number' ? (v as Progress).xp : -1)
+      let best = xpOf(found[3])
+      const myRemote = await repoRemote($, cwd)
+      for (const key of await $.store.keys()) {
+        if (!key.startsWith('progress:')) continue
+        const home = key.slice('progress:'.length)
+        if (home === partyHome) continue
+        // The same repository: a folder inside it, one of its worktrees, or another clone of it.
+        const related = home.startsWith(`${partyHome}/`) || (await repoHome($, home)) === partyHome || (myRemote !== '' && (await repoRemote($, home)) === myRemote)
+        if (!related) continue
+        const theirs = await $.store.get(key)
+        if (xpOf(theirs) > best) {
+          best = xpOf(theirs)
+          movedFrom = home
+        }
+      }
+      if (movedFrom) {
+        const there = await readAt(movedFrom)
+        // The party's record comes over; the table comes too when there's none here.
+        found = [found[0] ?? there[0], found[1] ?? there[1], found[2] ?? there[2], there[3], found[4] ?? there[4]]
+      }
+    } catch {
+      // Nothing more to find.
+    }
+    if (found.length === 5) loaded = true
+    const [c, r, l, pr, mp] = scrub(found.length === 5 ? found : [undefined, undefined, undefined, undefined, undefined])
     if (mp && typeof mp === 'object') await update($, campaignMap, () => mp as CampaignMap)
     if (pr && typeof pr === 'object') await update($, progress, () => ({ ...blankProgress(), ...(pr as Partial<Progress>) }))
     if (c && typeof c === 'object') await update($, campaign, () => ({ ...blankCampaign(), ...(c as Partial<Campaign>) }))
@@ -670,6 +752,10 @@ export const register: Register = (on, options) => {
       const entries = l as LedgerEntry[]
       await update($, ledger, () => entries)
       await update($, round, () => entries.reduce((m, x) => Math.max(m, x.round), 0))
+    }
+    if (movedFrom && loaded) {
+      const lvl = levelOf((await read($, progress)).xp)
+      await log($, 'DM', 'campaign', `found the party's record under ${movedFrom} and brought it here: level ${lvl.level}, ${(await read($, progress)).xp} XP`)
     }
 
     await $.command.register({

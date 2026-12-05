@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.5.1 (2026-12-05)
+
+**Fixed**
+- **The party could seem to reset to level 1.** Its record was kept per folder, so a session started in a worktree, a subfolder or another clone of the same repository found no party and began a new one at level 1. The record is now kept per repository (the folder that holds its shared `.git`). At the start of a session the plugin also looks for the party under this repository's other folders, worktrees and clones, including the keys older versions wrote, and brings back the one furthest along, with a line in the ledger saying where it was found. A party never loses XP: nothing is written until the stored record has been read, and a stored record further along than the one in hand is restored, never overwritten.
+
 ## 0.5.0 (2026-12-05)
 
 **New**
