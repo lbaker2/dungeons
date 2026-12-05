@@ -223,13 +223,22 @@ const TEMPLATE = String.raw`<!doctype html>
   #localmap { flex: 1; min-height: 0; padding: 0 20px 20px; }
   #localmap svg { width: 100%; height: 100%; display: block; }
   #localmap .site { cursor: pointer; }
-  #localmap .site text { paint-order: stroke; stroke: #262d34; stroke-width: 5px; stroke-linejoin: round; }
+
   #localnav { display: flex; justify-content: space-between; gap: 12px; padding: 0 28px 18px; }
   #localnav button { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #localmap .site:focus { outline: none; }
   #localmap .site:focus .halo, #localmap .site:hover .halo { opacity: .55; }
   #localmap .site.sel .halo { opacity: .9; }
-  #localmap .chamber text { paint-order: stroke; stroke: #1b1f24; stroke-width: 4px; stroke-linejoin: round; }
+  #localmap .chamber { cursor: pointer; }
+  #localmap .chamber:focus { outline: none; }
+  #localmap .chamber text { paint-order: stroke; stroke: rgba(8,10,12,.85); stroke-width: 4px; stroke-linejoin: round; }
+  #localmap .chamber:hover > polygon:first-of-type, #localmap .chamber:focus > polygon:first-of-type { stroke: rgba(232,196,106,.55); stroke-width: 2px; }
+  #localmap .chamber.sel > polygon:first-of-type { stroke: #e8c46a; stroke-width: 2.5px; }
+  @keyframes flick { 0%, 100% { opacity: 1; transform: scaleY(1); } 30% { opacity: .82; transform: scaleY(.9); } 60% { opacity: .95; transform: scaleY(1.06); } }
+  @keyframes glow { 0%, 100% { opacity: .5; } 50% { opacity: .36; } }
+  #localmap .flame { transform-box: fill-box; transform-origin: 50% 100%; animation: flick 1.3s ease-in-out infinite; }
+  #localmap .glow { animation: glow 2.1s ease-in-out infinite; }
+  #panel .backrow { margin: -4px 0 12px; padding: 4px 10px; font-size: 12px; }
   #localmap .bob { animation: bobsvg 1.6s ease-in-out infinite; }
   @keyframes bobsvg { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
   @keyframes march { to { stroke-dashoffset: -28; } }
@@ -248,7 +257,7 @@ const TEMPLATE = String.raw`<!doctype html>
     #localmap svg { height: auto; }
     #localnav { padding: 0 10px 8px; }
   }
-  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse, #localmap .bob, #localmap .pulseline { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse, #localmap .bob, #localmap .pulseline, #localmap .flame, #localmap .glow { animation: none; } }
 </style>
 </head>
 <body>
@@ -542,32 +551,51 @@ const TEMPLATE = String.raw`<!doctype html>
     localMap.innerHTML = '';
     var sv = el('svg', { viewBox: '0 0 ' + VW + ' ' + VH, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': 'Local map of ' + (a.lore || a.name) }, localMap);
     var df = el('defs', {}, sv);
-    var lg = el('radialGradient', { id: 'lground', cx: '50%', cy: '45%', r: '70%' }, df);
-    el('stop', { offset: '0%', 'stop-color': '#59626b' }, lg); el('stop', { offset: '70%', 'stop-color': '#3a424a' }, lg); el('stop', { offset: '100%', 'stop-color': '#232a31' }, lg);
-    var gr = el('filter', { id: 'lgrain', x: '0', y: '0', width: '100%', height: '100%' }, df);
-    el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.85', numOctaves: '2', seed: '3' }, gr);
-    el('feColorMatrix', { type: 'matrix', values: '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .08 0' }, gr);
-    var sf = el('filter', { id: 'lsoft' }, df); el('feGaussianBlur', { stdDeviation: '14' }, sf);
-    el('rect', { width: VW, height: VH, fill: '#1e242a' }, sv);
-    // The hold's border: an uneven line of land, the world beyond it in shadow.
-    var cx = VW / 2, cy = VH / 2, pts = [], steps = 28;
-    for (var b = 0; b < steps; b++) { var ang = (b / steps) * Math.PI * 2, rr = 0.9 + lr() * 0.12; pts.push((cx + Math.cos(ang) * (VW / 2 - 24) * rr).toFixed(1) + ',' + (cy + Math.sin(ang) * (VH / 2 - 24) * rr).toFixed(1)); }
-    el('polygon', { points: pts.join(' '), fill: 'url(#lground)', stroke: '#c9d2d8', 'stroke-opacity': '.35', 'stroke-width': '2', 'stroke-dasharray': '10 8', 'stroke-linejoin': 'round' }, sv);
-    function nearSite(x, y, d) { for (var q = 0; q < sites.length; q++) { var dx = sites[q].x - x, dy = sites[q].y + 40 - y; if (dx * dx / 1.8 + dy * dy < d * d) return true; } return false; }
-    // Hills: rings of contour around each summit, kept off the places and their names.
-    for (var hl = 0; hl < 26; hl++) {
-      var hx = 60 + lr() * (VW - 120), hy = 60 + lr() * (VH - 120), hr = 40 + lr() * 70;
-      if (nearSite(hx, hy, hr + 90)) continue;
-      for (var ring = 4; ring >= 1; ring--) {
-        var rp = [], rs = 20, wob = lr() * 10;
-        for (var e2 = 0; e2 < rs; e2++) { var an = (e2 / rs) * Math.PI * 2, wr = hr * ring / 4 * (0.85 + 0.25 * Math.sin(an * 3 + wob)); rp.push((hx + Math.cos(an) * wr * 1.2).toFixed(1) + ',' + (hy + Math.sin(an) * wr).toFixed(1)); }
-        el('polygon', { points: rp.join(' '), fill: ring === 1 ? '#8f98a0' : '#5d666f', 'fill-opacity': ring === 1 ? '.5' : '.18', stroke: '#e9e4d8', 'stroke-opacity': '.13', 'stroke-width': '1.2' }, sv);
-      }
+    // Shaded relief: fractal noise as a height field, lit from the north-west,
+    // in the world map's cold greys. Each hold's land comes from its own seed.
+    var rf = el('filter', { id: 'relief', x: '0', y: '0', width: '100%', height: '100%', 'color-interpolation-filters': 'sRGB' }, df);
+    el('feTurbulence', { type: 'fractalNoise', baseFrequency: String(narrow ? 0.0042 : 0.003), numOctaves: '5', seed: String(1 + (ls % 997)), result: 'noise' }, rf);
+    el('feColorMatrix', { in: 'noise', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 -0.3', result: 'raw' }, rf);
+    el('feGaussianBlur', { in: 'raw', stdDeviation: '2.4', result: 'height' }, rf);
+    var dl = el('feDiffuseLighting', { in: 'height', surfaceScale: '42', diffuseConstant: '1.12', 'lighting-color': '#e2e6ea', result: 'shade' }, rf);
+    el('feDistantLight', { azimuth: '225', elevation: '40' }, dl);
+    el('feComposite', { in: 'shade', in2: 'SourceGraphic', operator: 'arithmetic', k1: '1', k2: '0', k3: '0', k4: '0' }, rf);
+    var sf = el('filter', { id: 'lsoft', x: '-50%', y: '-50%', width: '200%', height: '200%' }, df); el('feGaussianBlur', { stdDeviation: '26' }, sf);
+    var hf = el('filter', { id: 'halo', x: '-20%', y: '-40%', width: '140%', height: '180%' }, df);
+    el('feMorphology', { in: 'SourceAlpha', operator: 'dilate', radius: '1.6', result: 'thick' }, hf);
+    el('feGaussianBlur', { in: 'thick', stdDeviation: '2.6', result: 'blur' }, hf);
+    el('feFlood', { 'flood-color': '#0b0e12', 'flood-opacity': '.92', result: 'ink' }, hf);
+    el('feComposite', { in: 'ink', in2: 'blur', operator: 'in', result: 'glow' }, hf);
+    var hm2 = el('feMerge', {}, hf); el('feMergeNode', { in: 'glow' }, hm2); el('feMergeNode', { in: 'SourceGraphic' }, hm2);
+    var mk0 = el('filter', { id: 'mshadow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, df); el('feDropShadow', { dx: '0', dy: '1.5', stdDeviation: '1.6', 'flood-color': '#000', 'flood-opacity': '.8' }, mk0);
+    var vg = el('radialGradient', { id: 'lvig', cx: '50%', cy: '50%', r: '72%' }, df);
+    el('stop', { offset: '55%', 'stop-color': '#0e1115', 'stop-opacity': '0' }, vg); el('stop', { offset: '100%', 'stop-color': '#0e1115', 'stop-opacity': '.85' }, vg);
+    el('rect', { width: VW, height: VH, fill: '#8c959d', filter: 'url(#relief)' }, sv);
+    // Flatter, paler ground where the places stand, so their names read.
+    sites.forEach(function (st) { el('ellipse', { cx: st.x, cy: st.y + 30, rx: narrow ? 170 : 150, ry: 88, fill: '#7d868e', opacity: .55, filter: 'url(#lsoft)' }, sv); });
+    // A river, cut through the hills.
+    var cx = VW / 2, cy = VH / 2;
+    var ry0 = VH * (0.25 + lr() * 0.5), riv = narrow
+      ? 'M ' + (VW * (0.2 + lr() * 0.2)) + ' -10 C ' + (VW * 0.9) + ' ' + VH * 0.3 + ' ' + (VW * 0.1) + ' ' + VH * 0.6 + ' ' + (VW * (0.6 + lr() * 0.3)) + ' ' + (VH + 10)
+      : 'M -10 ' + ry0 + ' C ' + VW * 0.3 + ' ' + (ry0 - 140 + lr() * 280) + ' ' + VW * 0.6 + ' ' + (ry0 - 140 + lr() * 280) + ' ' + (VW + 10) + ' ' + (VH * (0.3 + lr() * 0.4));
+    el('path', { d: riv, fill: 'none', stroke: '#1c252c', 'stroke-width': '8', 'stroke-opacity': '.7', 'stroke-linecap': 'round' }, sv);
+    el('path', { d: riv, fill: 'none', stroke: '#4d6474', 'stroke-width': '4.5', 'stroke-linecap': 'round' }, sv);
+    el('path', { d: riv, fill: 'none', stroke: '#8fa6b4', 'stroke-width': '1.2', 'stroke-opacity': '.55', 'stroke-linecap': 'round' }, sv);
+    // The hold's border: a smooth dotted line, the land beyond it fading out.
+    var bpts = [], bn = 12;
+    for (var b = 0; b < bn; b++) { var ang = (b / bn) * Math.PI * 2, rr = 0.86 + lr() * 0.12; bpts.push([cx + Math.cos(ang) * (VW / 2 - 26) * rr, cy + Math.sin(ang) * (VH / 2 - 26) * rr]); }
+    function smooth(pts) {
+      var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+      for (var q = 0; q < pts.length; q++) { var p0 = pts[(q - 1 + pts.length) % pts.length], p1 = pts[q], p2 = pts[(q + 1) % pts.length], p3 = pts[(q + 2) % pts.length];
+        d += ' C' + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(1) + ' ' + (p1[1] + (p2[1] - p0[1]) / 6).toFixed(1) + ' ' + (p2[0] - (p3[0] - p1[0]) / 6).toFixed(1) + ' ' + (p2[1] - (p3[1] - p1[1]) / 6).toFixed(1) + ' ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1); }
+      return d + 'Z';
     }
-    // A river, and woods by the trail.
-    var ry0 = VH * (0.25 + lr() * 0.5);
-    el('path', { d: 'M -10 ' + ry0 + ' C ' + VW * 0.3 + ' ' + (ry0 - 120 + lr() * 240) + ' ' + VW * 0.6 + ' ' + (ry0 - 120 + lr() * 240) + ' ' + (VW + 10) + ' ' + (VH * (0.3 + lr() * 0.4)), fill: 'none', stroke: '#4c5d6b', 'stroke-width': '9', 'stroke-opacity': '.75', 'stroke-linecap': 'round' }, sv);
-    for (var w = 0; w < 260; w++) { var wx = 40 + lr() * (VW - 80), wy = 40 + lr() * (VH - 80); if (nearSite(wx, wy, 80)) continue; if (lr() < 0.55) continue; el('circle', { cx: wx, cy: wy, r: 3 + lr() * 4, fill: '#25332c', opacity: .85 }, sv); }
+    var border = smooth(bpts);
+    var hm = el('mask', { id: 'holdmask', maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(VW), height: String(VH) }, df);
+    el('rect', { width: VW, height: VH, fill: '#fff' }, hm); el('path', { d: border, fill: '#000' }, hm);
+    el('rect', { width: VW, height: VH, fill: '#0f1317', opacity: .62, mask: 'url(#holdmask)' }, sv);
+    el('path', { d: border, fill: 'none', stroke: '#efe9dc', 'stroke-opacity': '.5', 'stroke-width': '1.8', 'stroke-dasharray': '1.5 7', 'stroke-linecap': 'round' }, sv);
+    el('rect', { width: VW, height: VH, fill: 'url(#lvig)', 'pointer-events': 'none' }, sv);
     // The trail through the hold: in from the last chapter, out toward the next.
     var first = sites[0], last = sites[sites.length - 1];
     var inPt = narrow ? { x: first ? first.x : cx, y: 10 } : first ? { x: 10, y: first.y } : { x: 10, y: cy };
@@ -576,9 +604,9 @@ const TEMPLATE = String.raw`<!doctype html>
     function bend(p) { var d = 'M' + p[0].x + ' ' + p[0].y; for (var t2 = 1; t2 < p.length; t2++) { var p0 = p[t2 - 1], p1 = p[t2]; if (narrow) { d += ' C' + p0.x + ' ' + ((p0.y + p1.y) / 2 + 40) + ' ' + p1.x + ' ' + ((p0.y + p1.y) / 2 - 40) + ' ' + p1.x + ' ' + p1.y; } else if (Math.abs(p0.y - p1.y) > cellH * 0.5) { var side = p0.x > VW / 2 ? 1 : -1, bx = Math.min(VW - 40, Math.max(40, Math.max(p0.x, p1.x) * (side > 0 ? 1 : 0) + Math.min(p0.x, p1.x) * (side > 0 ? 0 : 1) + side * 150)); d += ' C' + bx + ' ' + p0.y + ' ' + bx + ' ' + p1.y + ' ' + p1.x + ' ' + p1.y; } else { var mxp = (p0.x + p1.x) / 2; d += ' C' + mxp + ' ' + (p0.y - 30) + ' ' + mxp + ' ' + (p1.y + 30) + ' ' + p1.x + ' ' + p1.y; } } return d; }
     var nextIdx = hd.next ? ms.indexOf(hd.next) : ms.length;
     var walkedTo = hd.state === 'reached' ? trail.length : nextIdx + 1;
-    el('path', { d: bend(trail), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '3', 'stroke-opacity': '.35', 'stroke-dasharray': '10 10', 'stroke-linecap': 'round' }, sv);
-    if (walkedTo > 0 && hd.state !== 'foresight' && hd.state !== 'ahead') el('path', { d: bend(trail.slice(0, walkedTo + (hd.state === 'reached' ? 0 : 1))), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '4.5', 'stroke-opacity': '.8', 'stroke-linecap': 'round' }, sv);
-    el('rect', { width: VW, height: VH, filter: 'url(#lgrain)', 'pointer-events': 'none' }, sv);
+    el('path', { d: bend(trail), fill: 'none', stroke: '#101418', 'stroke-width': '6', 'stroke-opacity': '.5', 'stroke-linecap': 'round' }, sv);
+    el('path', { d: bend(trail), fill: 'none', stroke: '#efe9dc', 'stroke-width': '2', 'stroke-opacity': '.55', 'stroke-dasharray': '6 7', 'stroke-linecap': 'round' }, sv);
+    if (walkedTo > 0 && hd.state !== 'foresight' && hd.state !== 'ahead') el('path', { d: bend(trail.slice(0, walkedTo + (hd.state === 'reached' ? 0 : 1))), fill: 'none', stroke: '#f4efe4', 'stroke-width': '2.8', 'stroke-opacity': '.95', 'stroke-linecap': 'round' }, sv);
     localNav.innerHTML = '';
     [[i - 1, '← '], [i + 1, '']].forEach(function (pair) {
       var to = holds[pair[0]]; if (!to) { localNav.appendChild(document.createElement('span')); return; }
@@ -596,19 +624,19 @@ const TEMPLATE = String.raw`<!doctype html>
       var underway = D.quest && D.quest.milestone === m.id;
       var g = el('g', { class: 'site' + (focusMs === m.id ? ' sel' : ''), transform: 'translate(' + st.x.toFixed(1) + ' ' + st.y.toFixed(1) + ')', tabindex: '0', role: 'button', 'aria-label': (m.lore || m.name) + (reached ? ', reached' : isNext ? ', the party is here' : '') }, sv);
       g.setAttribute('data-ms', m.id);
-      el('circle', { class: 'halo', r: 34, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2', opacity: 0 }, g);
-      if (isNext) el('circle', { class: 'pulse', r: 20, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2' }, g);
-      el('ellipse', { cx: 0, cy: 20, rx: 26, ry: 7, fill: '#000', opacity: .35 }, g);
-      el('path', { d: KEEP, fill: reached ? '#e9e4d8' : isNext ? '#ffffff' : hd.state === 'foresight' ? 'none' : '#2d353c', stroke: hd.state === 'foresight' ? '#9aa4ab' : '#0d1014', 'stroke-width': '1.6', 'stroke-dasharray': hd.state === 'foresight' ? '3 2' : '' }, g);
-      if (reached) el('path', { d: 'M-7 4l5 5 10-11', fill: 'none', stroke: '#3b6b4c', 'stroke-width': '3.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
-      if (isNext) el('path', { d: 'M-9 -44h18l-9 14z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5' }, g);
-      if (underway) { el('path', { d: 'M16 -26v26', stroke: '#e9e4d8', 'stroke-width': '2' }, g); el('path', { d: 'M16 -26h14l-4 5 4 5h-14z', fill: '#e8c46a' }, g); }
-      if (alive) { var sk = el('g', { transform: 'translate(-30 -26)' }, g); el('circle', { r: 11, fill: '#3a1210', stroke: '#e0584a', 'stroke-width': '1.5' }, sk); var tt = el('text', { 'text-anchor': 'middle', y: 5, 'font-size': '13' }, sk); tt.textContent = '☠'; }
-      var ty = 46;
-      var nm = el('text', { y: ty, 'text-anchor': 'middle', fill: reached ? '#c9d2d8' : '#ffffff', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '17', 'letter-spacing': '2' }, g);
-      wrapWords((m.lore || m.name).toUpperCase(), 24).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 20 : 0 }, nm); sp.textContent = line; if (li) ty += 20; });
-      if (m.lore) { var rl = el('text', { y: ty + 20, 'text-anchor': 'middle', fill: '#a9b3ba', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '15' }, g);
-        wrapWords(m.name, 34).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 17 : 0 }, rl); sp.textContent = line; if (li) ty += 17; }); ty += 20; }
+      el('circle', { class: 'halo', r: 26, fill: 'none', stroke: '#e8c46a', 'stroke-width': '1.6', opacity: 0 }, g);
+      if (isNext) el('circle', { class: 'pulse', r: 16, fill: 'none', stroke: '#e8c46a', 'stroke-width': '1.6' }, g);
+      var ic = el('g', { transform: 'scale(.82)', filter: 'url(#mshadow)' }, g);
+      el('path', { d: KEEP, fill: reached || isNext ? '#f4efe4' : hd.state === 'foresight' ? 'none' : '#a6afb6', stroke: hd.state === 'foresight' ? '#c9d2d8' : '#0d1014', 'stroke-width': '1.4', 'stroke-dasharray': hd.state === 'foresight' ? '3 2' : '', 'stroke-linejoin': 'round' }, ic);
+      if (reached) el('path', { d: 'M-6 5l4.5 4.5 9-10', fill: 'none', stroke: '#3b6b4c', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, ic);
+      if (isNext) el('path', { d: 'M-7 -36h14l-7 11z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.3', class: 'bob' }, g);
+      if (underway) { el('path', { d: 'M15 -20v20', stroke: '#efe9dc', 'stroke-width': '1.6' }, g); el('path', { d: 'M15 -20h12l-3.5 4 3.5 4h-12z', fill: '#e8c46a' }, g); }
+      if (alive) { var sk = el('g', { transform: 'translate(-24 -18)' }, g); el('circle', { r: 9, fill: '#2a0f0d', stroke: '#e0584a', 'stroke-width': '1.3' }, sk); var tt = el('text', { 'text-anchor': 'middle', y: 4, 'font-size': '11', fill: '#f0b3a8' }, sk); tt.textContent = '☠'; }
+      var ty = 40, labels = el('g', { filter: 'url(#halo)' }, g);
+      var nm = el('text', { y: ty, 'text-anchor': 'middle', fill: reached ? '#d5dce1' : '#f4efe4', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '14.5', 'letter-spacing': '2.4' }, labels);
+      wrapWords((m.lore || m.name).toUpperCase(), 26).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 17 : 0 }, nm); sp.textContent = line; if (li) ty += 17; });
+      if (m.lore) { var rl = el('text', { y: ty + 18, 'text-anchor': 'middle', fill: '#b3bcc2', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14', 'letter-spacing': '.3' }, labels);
+        wrapWords(m.name, 36).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 15 : 0 }, rl); sp.textContent = line; if (li) ty += 15; }); ty += 18; }
       var marks = [];
       if (reached) marks.push(['✓ reached', '#7fb08a']);
       else {
@@ -619,12 +647,12 @@ const TEMPLATE = String.raw`<!doctype html>
       }
       if (alive) marks.push(['☠ ' + alive + ' standing', '#e0584a']);
       else if (beaten) marks.push(['☠ beaten', '#7fb08a']);
-      var mk = el('text', { y: ty + 22, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '16', 'font-weight': '600', 'letter-spacing': '1' }, g);
+      var mk = el('text', { y: ty + 19, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14', 'font-weight': '600', 'letter-spacing': '.8' }, labels);
       marks.forEach(function (mm, mi) { var sp = el('tspan', { fill: mm[1] }, mk); sp.textContent = (mi ? '  ·  ' : '') + mm[0]; });
       var enter = enterable(m);
-      if (enter) { var hint = el('text', { y: ty + 44, 'text-anchor': 'middle', fill: '#e8c46a', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14', 'letter-spacing': '2' }, g); hint.textContent = (enter === 'quest' ? 'ENTER THE DUNGEON ▸' : 'SCOUT THE APPROACHES ▸'); ty += 22; }
+      if (enter) { var hint = el('text', { y: ty + 38, 'text-anchor': 'middle', fill: '#e8c46a', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '12', 'letter-spacing': '2.6' }, labels); hint.textContent = (enter === 'quest' ? 'ENTER THE DUNGEON ▸' : 'SCOUT THE APPROACHES ▸'); ty += 20; }
       // One generous target for the whole place: icon, names and marks.
-      var hit = el('rect', { x: -120, y: -50, width: 240, height: ty + 82, fill: 'transparent' }, g); g.insertBefore(hit, g.firstChild);
+      var hit = el('rect', { x: -120, y: -44, width: 240, height: ty + 72, fill: 'transparent' }, g); g.insertBefore(hit, g.firstChild);
       var pick = function () { localMap.querySelectorAll('.site').forEach(function (x) { x.classList.toggle('sel', x === g); }); store.set('dnd-map-ms-' + a.id, m.id); select(i, m.id); if (enter) openDungeon(i, m.id); };
       g.addEventListener('click', pick); g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); } });
     });
@@ -639,6 +667,28 @@ const TEMPLATE = String.raw`<!doctype html>
     if (m.status === 'reached') return '';
     if (D.quest && D.quest.milestone === m.id && D.quest.rooms && D.quest.rooms.length) return 'quest';
     return (m.routes || []).length ? 'roads' : '';
+  }
+  // A chamber's whole story, in the panel: every estimate of it, and how it went.
+  function showRoom(i, m, cl, k, Q, here) {
+    function bar(label, o) { return '<div class="road"><span>·</span><span>' + label + '</span><span class="odds" style="color:' + (o === null ? 'var(--dim)' : oddsColor(o)) + '">' + (o === null ? 'not yet' : Math.round(o * 100) + '%') + '</span>' + (o === null ? '' : '<div class="bar"><i style="width:' + Math.round(o * 100) + '%;background:' + oddsColor(o) + '"></i></div>') + '</div>'; }
+    var r = cl.r, h = '<button type="button" class="backrow">← ' + esc(m.lore || m.name) + '</button>';
+    h += '<div class="kicker">' + (cl.kind === 'room' ? 'Room ' + (k + 1) + ' of ' + Q.rooms.length : cl.kind === 'wards' ? 'Before the boss' : cl.kind === 'boss' ? 'The end of the dungeon' : 'A road to the door') + '</div><h2>' + esc(cl.name) + '</h2>';
+    if (cl.kind === 'room') {
+      h += '<div class="state">' + (r.result === 'cleared' ? '<span style="color:#7fb08a">Cleared on the first attempt</span>' : r.result === 'retreat' ? '<span style="color:#e07a6a">Needed a retreat</span>' : k === here ? '<span style="color:var(--gold)">The party is here</span>' : k < here ? 'Passed' : 'Ahead') + '</div>';
+        h += '<div class="label">The odds, DC ' + r.dc + '</div>' + bar('The Wizard', r.odds) + bar('The Fighter’s confidence', r.fighter === null ? null : r.fighter / 100) + bar('The crystal ball', r.ball === null ? null : r.ball / 100);
+      if (r.verdict) h += '<div class="label" style="margin-top:12px">Ready check</div><div class="text">' + (r.verdict === 'ready' ? 'Ready.' : r.verdict === 'needs-buff' ? '<span style="color:#d9b45a">⚠ Needs a buff the party isn’t carrying.</span>' : '<span style="color:#e07a6a">⚠ Re-plan: the Fighter and the Wizard are too far apart.</span>') + '</div>';
+      if (r.enchanted) h += '<div class="text" style="color:var(--gold);margin-top:8px">✦ Your enchantments bind this room.</div>';
+    } else if (cl.kind === 'wards') {
+      h += '<div class="text">The Paladin’s saving throws, one per review lens, after the last room is built.</div><div class="state" style="margin-top:8px">' + (here > k ? '<span style="color:#7fb08a">The saves held</span>' : here === k ? '<span style="color:var(--gold)">Rolling now</span>' : 'Ahead') + '</div>';
+    } else if (cl.kind === 'boss') {
+      h += '<div class="text">An adversarial review by a model that isn’t on the party’s side, at the quest’s own DC ' + (Q.dc || '?') + '.</div><div class="state" style="margin-top:8px">' + (here > k ? '<span style="color:#7fb08a">Beaten</span>' : here === k ? '<span style="color:#e07a6a">The fight is on</span>' : 'Waiting') + '</div>';
+    } else {
+      h += '<div class="state">' + (r.chosen ? '<span style="color:var(--gold)">The chosen road</span>' : 'A road not yet taken') + '</div>' + (typeof r.odds === 'number' ? bar('Odds' + (typeof r.dc === 'number' ? ', DC ' + r.dc : ''), r.odds) : '<div class="text" style="color:var(--dim)">Sketched, not rated yet.</div>');
+      if (r.boosts && r.boosts.length) h += '<div class="boost" style="margin-top:6px">' + r.boosts.map(function (b2) { return 'Equip ' + esc(b2.skill) + ': ' + (b2.value > 0 ? '+' : '') + b2.value; }).join(' · ') + '</div>';
+      if (r.note) h += '<div class="text" style="margin-top:8px">' + esc(r.note) + '</div>';
+    }
+    panel.innerHTML = h;
+    panel.querySelector('.backrow').onclick = function () { localMap.querySelectorAll('.chamber').forEach(function (x) { x.classList.remove('sel'); }); select(i, m.id); };
   }
   function openDungeon(i, msId) {
     var hd = holds[i]; if (!hd) return;
@@ -669,108 +719,145 @@ const TEMPLATE = String.raw`<!doctype html>
       else if (st === 'town' || st === 'court') here = Q.rooms.length + 2;
     }
     var total = cells.length;
+    var ds = 11; for (var c1 = 0; c1 < m.id.length; c1++) ds = (ds * 31 + m.id.charCodeAt(c1)) >>> 0;
+    function dr() { ds = (ds + 0x6D2B79F5) >>> 0; var t = ds; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
     var cols = narrow ? 1 : Math.min(Q ? 3 : 4, total), rowsN = Math.ceil(total / cols);
-    var VW = narrow ? 560 : 1200, mx = narrow ? 50 : 70, top = narrow ? 120 : 130;
-    var cellW = (VW - 2 * mx) / cols, cellH = narrow ? 210 : 220, VH = top + rowsN * cellH + (Q ? 60 : 200);
-    var CW = Math.min(cellW - 46, narrow ? 420 : 310), CH = 138;
+    var VW = narrow ? 560 : 1200, mx = narrow ? 50 : 80, top = narrow ? 110 : 120;
+    var cellW = (VW - 2 * mx) / cols, cellH = narrow ? 230 : 250, VH = top + rowsN * cellH + (Q ? 40 : 220);
+    var CW = Math.min(cellW - 70, narrow ? 380 : 270);
     cells.forEach(function (cl, k) {
       var r = Math.floor(k / cols), c = k % cols; if (Q && r % 2) c = cols - 1 - c;
-      cl.x = mx + cellW * (c + 0.5); cl.y = top + cellH * (r + 0.5);
-      cl.w = cl.kind === 'boss' ? Math.min(CW + 40, cellW - 20) : CW; cl.h = cl.kind === 'boss' ? CH + 24 : CH;
+      cl.x = mx + cellW * (c + 0.5) + (dr() - 0.5) * (narrow ? 20 : 34); cl.y = top + cellH * (r + 0.5) + (dr() - 0.5) * 26;
+      var dcv = cl.r && typeof cl.r.dc === 'number' ? cl.r.dc : 10;
+      cl.w = cl.kind === 'boss' ? Math.min(CW + 50, cellW - 24) : cl.kind === 'road' ? CW * 0.86 : CW * (0.84 + dr() * 0.16);
+      cl.h = cl.kind === 'boss' ? 176 : cl.kind === 'wards' ? 140 : Math.max(108, Math.min(150, 116 + (dcv - 10) * 4));
+      cl.notch = cl.kind === 'room' && dr() < 0.5 ? (dr() - 0.5) * 2 : null;
+      cl.ch = cl.kind === 'boss' ? Math.min(cl.w, cl.h) * 0.3 : 8 + dr() * 14;
     });
     localMap.innerHTML = '';
     var sv = el('svg', { viewBox: '0 0 ' + VW + ' ' + VH, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': (Q ? 'Dungeon map of ' : 'The approaches to ') + (m.lore || m.name) }, localMap);
     var df = el('defs', {}, sv);
-    var pat = el('pattern', { id: 'tiles', width: 22, height: 22, patternUnits: 'userSpaceOnUse' }, df);
-    el('rect', { width: 22, height: 22, fill: '#353b42' }, pat);
-    el('path', { d: 'M22 0H0V22', fill: 'none', stroke: '#2a2f35', 'stroke-width': '1.5' }, pat);
-    var rock = el('pattern', { id: 'rock', width: 60, height: 60, patternUnits: 'userSpaceOnUse' }, df);
-    el('rect', { width: 60, height: 60, fill: '#14181c' }, rock);
-    el('path', { d: 'M0 30l12-8 14 6 10-10 24 6M10 60l8-14 18 4 12-12', fill: 'none', stroke: '#1d2228', 'stroke-width': '2' }, rock);
-    var torch = el('radialGradient', { id: 'torch' }, df);
-    el('stop', { offset: '0%', 'stop-color': '#e8c46a', 'stop-opacity': '.28' }, torch); el('stop', { offset: '100%', 'stop-color': '#e8c46a', 'stop-opacity': '0' }, torch);
-    var blood = el('radialGradient', { id: 'bloodlight' }, df);
-    el('stop', { offset: '0%', 'stop-color': '#c0584a', 'stop-opacity': '.32' }, blood); el('stop', { offset: '100%', 'stop-color': '#c0584a', 'stop-opacity': '0' }, blood);
-    el('rect', { width: VW, height: VH, fill: 'url(#rock)' }, sv);
-    function corridor(pts) {
-      var d = 'M' + pts.map(function (p) { return p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' L');
-      el('path', { d: d, fill: 'none', stroke: '#07090b', 'stroke-width': '40', 'stroke-linejoin': 'round' }, sv);
-      el('path', { d: d, fill: 'none', stroke: 'url(#tiles)', 'stroke-width': '28', 'stroke-linejoin': 'round' }, sv);
+    // Rough rock around everything, and dressed stone underfoot: both are
+    // noise lit from the north-west, like the land above.
+    function litNoise(id, freq, oct, scale, color, seed) {
+      var f = el('filter', { id: id, x: '0', y: '0', width: '100%', height: '100%', 'color-interpolation-filters': 'sRGB' }, df);
+      el('feTurbulence', { type: 'fractalNoise', baseFrequency: String(freq), numOctaves: String(oct), seed: String(seed), result: 'n' }, f);
+      el('feColorMatrix', { in: 'n', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0', result: 'h' }, f);
+      var l = el('feDiffuseLighting', { in: 'h', surfaceScale: String(scale), diffuseConstant: '1', 'lighting-color': color, result: 's' }, f);
+      el('feDistantLight', { azimuth: '225', elevation: '48' }, l);
+      el('feComposite', { in: 's', in2: 'SourceGraphic', operator: 'arithmetic', k1: '1', k2: '0', k3: '0', k4: '0', result: 'm' }, f);
+      el('feComposite', { in: 'm', in2: 'SourceGraphic', operator: 'in' }, f);
     }
-    // The way in, and the corridors between chambers.
-    var door = { x: Q ? (narrow ? cells[0].x : 16) : VW / 2, y: Q ? (narrow ? 40 : cells[0].y) : top - 60 };
+    litNoise('rockf', 0.022, 5, 6, '#9aa1a8', 1 + (ds % 500));
+    litNoise('stonef', 0.06, 3, 1.6, '#e3e0d8', 7);
+    var flags = el('pattern', { id: 'flags', width: 48, height: 32, patternUnits: 'userSpaceOnUse' }, df);
+    el('path', { d: 'M0 0.5H48M0 16.5H48M0.5 0V16M24.5 16V32', fill: 'none', stroke: '#000', 'stroke-opacity': '.28', 'stroke-width': '1.2' }, flags);
+    var hole = el('radialGradient', { id: 'hole' }, df);
+    // Light pools fade to nothing at their edge, so overlapping pools add up instead of cutting rings into each other.
+    el('stop', { offset: '0%', 'stop-color': '#000', 'stop-opacity': '1' }, hole); el('stop', { offset: '45%', 'stop-color': '#000', 'stop-opacity': '1' }, hole); el('stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '0' }, hole);
+    var warm = el('radialGradient', { id: 'warm' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#f0a54a', 'stop-opacity': '.22' }, warm); el('stop', { offset: '100%', 'stop-color': '#f0a54a', 'stop-opacity': '0' }, warm);
+    var red = el('radialGradient', { id: 'redl' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#d0503f', 'stop-opacity': '.3' }, red); el('stop', { offset: '100%', 'stop-color': '#d0503f', 'stop-opacity': '0' }, red);
+    var flameg = el('radialGradient', { id: 'flameg' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#ffd27a', 'stop-opacity': '.85' }, flameg); el('stop', { offset: '100%', 'stop-color': '#ff9a3c', 'stop-opacity': '0' }, flameg);
+    el('rect', { width: VW, height: VH, fill: '#2a2f35', filter: 'url(#rockf)' }, sv);
+    el('rect', { width: VW, height: VH, fill: '#07090b', opacity: .35 }, sv);
+    function shape(cl) {
+      var w = cl.w, h = cl.h, c = cl.ch, x0 = -w / 2, x1 = w / 2, y0 = -h / 2, y1 = h / 2, p;
+      if (cl.kind === 'boss') return [[x0 + c, y0], [x1 - c, y0], [x1, y0 + c], [x1, y1 - c], [x1 - c, y1], [x0 + c, y1], [x0, y1 - c], [x0, y0 + c]];
+      p = [[x0 + c, y0], [x1 - c, y0], [x1, y0 + c], [x1, y1 - c], [x1 - c, y1]];
+      if (cl.notch !== null && cl.notch !== undefined) { var nx = cl.notch * w * 0.25; p.push([nx + 26, y1], [nx + 26, y1 + 18], [nx - 26, y1 + 18], [nx - 26, y1]); }
+      p.push([x0 + c, y1], [x0, y1 - c], [x0, y0 + c]);
+      return p;
+    }
+    function polyAt(cl, pad) { var sc = pad ? 1 + pad / Math.min(cl.w, cl.h) : 1; return shape(cl).map(function (q) { return (cl.x + q[0] * sc).toFixed(1) + ',' + (cl.y + q[1] * sc).toFixed(1); }).join(' '); }
+    // The routes between chambers.
+    var door = { x: Q ? (narrow ? cells[0].x : 20) : VW / 2, y: Q ? (narrow ? 34 : cells[0].y) : top - 70 };
+    var runs = [];
     if (Q) {
-      corridor([door, { x: cells[0].x, y: cells[0].y }]);
-      for (var k = 1; k < cells.length; k++) { var a0 = cells[k - 1], b0 = cells[k]; corridor(Math.abs(a0.y - b0.y) < 1 || Math.abs(a0.x - b0.x) < 1 ? [a0, b0] : [a0, { x: a0.x, y: b0.y }, b0]); }
+      runs.push([door, { x: cells[0].x, y: cells[0].y }]);
+      for (var k = 1; k < cells.length; k++) { var a0 = cells[k - 1], b0 = cells[k]; runs.push(Math.abs(a0.y - b0.y) < 30 ? [a0, { x: (a0.x + b0.x) / 2, y: a0.y }, { x: (a0.x + b0.x) / 2, y: b0.y }, b0] : [a0, { x: a0.x, y: (a0.y + b0.y) / 2 }, { x: b0.x, y: (a0.y + b0.y) / 2 }, b0]); }
     } else {
-      var seal = { x: VW / 2, y: VH - 110 };
-      cells.forEach(function (cl) { corridor([door, { x: cl.x, y: door.y + 40 }, cl]); corridor([cl, { x: cl.x, y: seal.y - 40 }, seal]); });
-      el('rect', { x: seal.x - 170, y: seal.y - 40, width: 340, height: 80, fill: '#1f2429', stroke: '#07090b', 'stroke-width': '7' }, sv);
-      var sd = el('text', { x: seal.x, y: seal.y - 4, 'text-anchor': 'middle', fill: '#c9d2d8', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '16', 'letter-spacing': '2' }, sv); sd.textContent = 'THE SEALED DOOR';
-      var sd2 = el('text', { x: seal.x, y: seal.y + 18, 'text-anchor': 'middle', fill: '#8a949c', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14' }, sv); sd2.textContent = 'Its rooms are planned when a quest takes this road';
+      var seal = { kind: 'seal', name: 'The Sealed Door', x: VW / 2, y: VH - 120, w: Math.min(360, VW - 80), h: 96, ch: 10, notch: null };
+      cells.forEach(function (cl) { runs.push([door, { x: door.x, y: door.y + 46 }, { x: cl.x, y: door.y + 46 }, cl]); runs.push([cl, { x: cl.x, y: seal.y - 70 }, { x: seal.x, y: seal.y - 70 }, seal]); });
     }
+    function runPath(pts) { return 'M' + pts.map(function (q) { return q.x.toFixed(1) + ' ' + q.y.toFixed(1); }).join(' L'); }
+    var all = Q ? cells : cells.concat([seal]);
+    // Walls first, then the floor carved out of them.
+    var walls = el('g', {}, sv), floor = el('g', { filter: 'url(#stonef)' }, sv), joints = el('g', { opacity: .9 }, sv);
+    runs.forEach(function (pts) { el('path', { d: runPath(pts), fill: 'none', stroke: '#050607', 'stroke-width': '44', 'stroke-linejoin': 'round', 'stroke-linecap': 'square' }, walls); });
+    all.forEach(function (cl) { el('polygon', { points: polyAt(cl, 0), fill: '#050607', stroke: '#050607', 'stroke-width': '18', 'stroke-linejoin': 'round' }, walls); });
+    runs.forEach(function (pts) { el('path', { d: runPath(pts), fill: 'none', stroke: '#6e737a', 'stroke-width': '28', 'stroke-linejoin': 'round', 'stroke-linecap': 'square' }, floor); });
+    all.forEach(function (cl) { el('polygon', { points: polyAt(cl, 0), fill: cl.kind === 'boss' ? '#6f6766' : '#73787f' }, floor); });
+    all.forEach(function (cl) { el('polygon', { points: polyAt(cl, 0), fill: 'url(#flags)' }, joints); el('polygon', { points: polyAt(cl, 0), fill: 'none', stroke: '#9aa0a6', 'stroke-opacity': '.25', 'stroke-width': '2' }, joints); });
     // The stair down.
-    var sg = el('g', { transform: 'translate(' + door.x + ' ' + door.y + ')' }, sv);
-    for (var s2 = 0; s2 < 4; s2++) el('rect', { x: -22 + s2 * 2, y: -22 + s2 * 11, width: 44 - s2 * 4, height: 9, fill: s2 % 2 ? '#4a5159' : '#5a626b' }, sg);
-    if (here === -1 && Q) el('path', { d: 'M-9 -48h18l-9 14z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5', class: 'bob' }, sg);
+    var sg = el('g', { transform: 'translate(' + door.x.toFixed(1) + ' ' + door.y.toFixed(1) + ')' }, sv);
+    for (var s2 = 0; s2 < 5; s2++) el('rect', { x: -20, y: -24 + s2 * 9.6, width: 40, height: 8, fill: s2 % 2 ? '#585e65' : '#6b7178', stroke: '#0a0c0e', 'stroke-width': '1' }, sg);
+    // Darkness over all of it, with light where the party has been and where it stands.
+    var lit = function (k) { if (!Q) return false; var cl = cells[k]; return (cl.r && cl.r.result) || k <= here; };
+    var dm = el('mask', { id: 'dark', maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(VW), height: String(VH) }, df);
+    el('rect', { width: VW, height: VH, fill: '#fff' }, dm);
+    // A lantern at the stair, even before anyone goes down.
+    el('ellipse', { cx: door.x, cy: door.y, rx: Q ? 90 : 160, ry: Q ? 90 : 120, fill: 'url(#hole)' }, dm);
+    if (Q) {
+      cells.forEach(function (cl, k) { if (lit(k)) { el('ellipse', { cx: cl.x, cy: cl.y, rx: cl.w * 1.2, ry: cl.h * 1.6, fill: 'url(#hole)' }, dm); if (k > 0 && lit(k - 1)) runs[k].forEach(function (q) { el('ellipse', { cx: q.x, cy: q.y, rx: 70, ry: 70, fill: 'url(#hole)' }, dm); }); } });
+      if (lit(0)) runs[0].forEach(function (q) { el('ellipse', { cx: q.x, cy: q.y, rx: 70, ry: 70, fill: 'url(#hole)' }, dm); });
+    }
+    el('rect', { width: VW, height: VH, fill: '#020304', opacity: Q ? .78 : .5, mask: 'url(#dark)', 'pointer-events': 'none' }, sv);
     function pct(x) { return Math.round(x * 100) + '%'; }
-    cells.forEach(function (cl, k) {
-      var r = cl.r, result = r && r.result, isHere = Q && k === here;
-      var passed = Q && (result === 'cleared' || result === 'retreat' || k < here);
-      var g = el('g', { class: 'chamber', transform: 'translate(' + cl.x.toFixed(1) + ' ' + cl.y.toFixed(1) + ')' }, sv);
+    function torch(g, x, y) {
+      el('circle', { cx: x, cy: y + 10, r: 34, fill: 'url(#flameg)', opacity: .5, class: 'glow' }, g);
+      el('rect', { x: x - 3, y: y + 2, width: 6, height: 12, fill: '#2b2118', stroke: '#0b0806', 'stroke-width': '1' }, g);
+      el('path', { d: 'M' + x + ' ' + (y - 10) + 'c4 5 6 8 4 11c-1 2-3 3-4 3c-2 0-4-1-4-4c0-3 2-5 4-10z', fill: '#ffcf6a', class: 'flame' }, g);
+    }
+    cells.concat(Q ? [] : [seal]).forEach(function (cl, k) {
+      var r = cl.r, result = r && r.result, isHere = Q && k === here, on = lit(k);
+      var g = el('g', { class: 'chamber', transform: 'translate(' + cl.x.toFixed(1) + ' ' + cl.y.toFixed(1) + ')', tabindex: '0', role: 'button', 'aria-label': cl.name }, sv);
       var tt = el('title', {}, g); tt.textContent = cl.name;
       var w = cl.w, h = cl.h;
-      if (passed || isHere) el('ellipse', { rx: w * 0.8, ry: h * 0.9, fill: cl.kind === 'boss' ? 'url(#bloodlight)' : 'url(#torch)' }, g);
-      el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: 'url(#tiles)', stroke: '#07090b', 'stroke-width': '8' }, g);
-      el('rect', { x: -w / 2 + 4, y: -h / 2 + 4, width: w - 8, height: h - 8, fill: 'none', stroke: cl.kind === 'boss' ? '#7a2e26' : '#4d555e', 'stroke-width': '1.5' }, g);
-      if (Q && !passed && !isHere) el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: '#000', opacity: .45 }, g);
-      if (isHere) { el('rect', { x: -w / 2 - 7, y: -h / 2 - 7, width: w + 14, height: h + 14, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2.5', 'stroke-dasharray': '8 6', class: 'pulseline' }, g); el('path', { d: 'M-10 ' + (-h / 2 - 34) + 'h20l-10 15z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5', class: 'bob' }, g); }
-      var lines = [];
+      el('polygon', { points: shape(cl).map(function (q) { return q[0] + ',' + q[1]; }).join(' '), fill: 'transparent' }, g);
+      if (on) { el('ellipse', { rx: w * 0.75, ry: h * 0.85, fill: cl.kind === 'boss' ? 'url(#redl)' : 'url(#warm)', style: 'mix-blend-mode:screen', 'pointer-events': 'none' }, g); if (cl.kind !== 'seal') { torch(g, -w * 0.3, -h / 2 + 6); torch(g, w * 0.3, -h / 2 + 6); } }
+      // The floor's mark: the Hall of Wards' rune circle, the boss's sigil, the iron of the sealed door.
+      if (cl.kind === 'wards') { var rc = el('g', { opacity: on ? .75 : .35 }, g); el('circle', { r: 40, fill: 'none', stroke: '#9fc2d6', 'stroke-width': '1.6' }, rc); el('circle', { r: 31, fill: 'none', stroke: '#9fc2d6', 'stroke-width': '1', 'stroke-dasharray': '3 5' }, rc); for (var tk = 0; tk < 12; tk++) { var ta = tk * Math.PI / 6; el('path', { d: 'M' + (Math.cos(ta) * 34).toFixed(1) + ' ' + (Math.sin(ta) * 34).toFixed(1) + 'L' + (Math.cos(ta) * 40).toFixed(1) + ' ' + (Math.sin(ta) * 40).toFixed(1), stroke: '#9fc2d6', 'stroke-width': '1.6' }, rc); } }
+      if (cl.kind === 'boss') { var bs = el('g', { opacity: .55 }, g); el('circle', { r: 52, fill: 'none', stroke: '#b0473a', 'stroke-width': '2' }, bs); el('path', { d: 'M0 -52L30 42L-49 -16H49L-30 42Z', fill: 'none', stroke: '#b0473a', 'stroke-width': '1.4' }, bs); }
+      if (cl.kind === 'seal') { el('rect', { x: -22, y: -40, width: 44, height: 30, rx: 3, fill: '#2a2d31', stroke: '#0a0b0d', 'stroke-width': '2' }, g); for (var rv = 0; rv < 3; rv++) el('circle', { cx: -12 + rv * 12, cy: -25, r: 2, fill: '#8a8f95' }, g); }
+      var mute = Q && !on && !isHere;
+      var lab = el('g', { opacity: mute ? .62 : 1 }, g);
+      var nameY = cl.kind === 'wards' || cl.kind === 'boss' ? 6 : cl.kind === 'seal' ? 8 : -2;
       if (cl.kind === 'room') {
-        var est = [['Wizard ' + pct(r.odds), oddsColor(r.odds)]];
-        if (r.fighter !== null) est.push(['Fighter ' + r.fighter + '%', oddsColor(r.fighter / 100)]);
-        if (r.ball !== null) est.push(['Ball ' + r.ball + '%', oddsColor(r.ball / 100)]);
-        lines.push([['Room ' + (k + 1) + ' · DC ' + r.dc, '#8a949c']]);
-        lines.push(est);
-        var status = [];
-        if (result === 'cleared') status.push(['✓ cleared first time', '#7fb08a']);
-        else if (result === 'retreat') status.push(['✕ needed a retreat', '#e07a6a']);
-        else if (r.verdict === 'replan') status.push(['⚠ re-plan', '#e07a6a']);
-        else if (r.verdict === 'needs-buff') status.push(['⚠ needs a buff', '#d9b45a']);
-        else if (r.verdict === 'ready') status.push(['ready', '#7fb08a']);
-        if (r.enchanted) status.push(['✦ enchanted', '#e8c46a']);
-        if (status.length) lines.push(status);
-      } else if (cl.kind === 'wards') {
-        lines.push([['The saving throws', '#8a949c']]);
-        lines.push([[here > k ? '✓ passed' : here === k ? 'the Paladin is rolling' : 'after the last room', here > k ? '#7fb08a' : '#a9b3ba']]);
-      } else if (cl.kind === 'boss') {
-        lines.push([['Adversarial review · DC ' + (Q.dc || '?'), '#a9b3ba']]);
-        lines.push([[here > k ? '✓ beaten' : here === k ? '☠ the fight is on' : '☠ waiting', here > k ? '#7fb08a' : '#e07a6a']]);
-      } else {
-        lines.push([[r.chosen ? '▸ the chosen road' : 'a road', r.chosen ? '#e8c46a' : '#8a949c']]);
-        lines.push([[typeof r.odds === 'number' ? pct(r.odds) + (typeof r.dc === 'number' ? ' · DC ' + r.dc : '') : 'sketched, not rated', typeof r.odds === 'number' ? oddsColor(r.odds) : '#8a949c']]);
-        if (r.boosts && r.boosts.length) lines.push([['Equip ' + r.boosts.map(function (b2) { return b2.skill; }).join(', '), '#e8c46a']]);
+        var md = el('g', { transform: 'translate(' + (-w / 2 + 22) + ' ' + (-h / 2 + 22) + ')' }, lab);
+        el('circle', { r: 13, fill: '#15181c', stroke: '#a88f55', 'stroke-width': '1.5' }, md);
+        var num = el('text', { y: 5, 'text-anchor': 'middle', fill: '#ecd9a4', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '13' }, md); num.textContent = String(k + 1);
+        if (r.enchanted) { var en = el('text', { x: w / 2 - 20, y: -h / 2 + 27, 'text-anchor': 'middle', fill: '#e8c46a', 'font-size': '15' }, lab); en.textContent = '✦'; var et = el('title', {}, en); et.textContent = 'Your enchantments bind this room'; }
       }
-      var fitted = [];
-      lines.forEach(function (parts) {
-        var len = parts.reduce(function (t4, pp, pi) { return t4 + pp[0].length + (pi ? 5 : 0); }, 0);
-        if (len * 7.4 > w - 18 && parts.length > 1) parts.forEach(function (pp) { fitted.push([pp]); }); else fitted.push(parts);
-      });
-      lines = fitted;
-      var nameLines = wrapWords(cl.kind === 'boss' ? '☠ ' + cl.name : cl.name, Math.max(14, Math.floor(w / 9.5)));
-      var needH = 34 + 19 * (nameLines.length - 1) + 21 * lines.length + 14;
-      if (needH > h) { var grow = needH - h; h = needH; g.querySelectorAll('rect').forEach(function (rc) { rc.setAttribute('height', String(Number(rc.getAttribute('height')) + grow)); rc.setAttribute('y', String(Number(rc.getAttribute('y')) - grow / 2)); }); }
-      var y0 = -h / 2 + 30 - (nameLines.length > 1 ? 4 : 0);
-      var nt = el('text', { y: y0, 'text-anchor': 'middle', fill: cl.kind === 'boss' ? '#f0b3a8' : '#e9e4d8', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-weight': '600', 'font-size': '18', 'letter-spacing': '.5' }, g);
-      nameLines.forEach(function (ln, li) { var sp = el('tspan', { x: 0, dy: li ? 19 : 0 }, nt); sp.textContent = ln; });
-      var ly = y0 + 19 * (nameLines.length - 1) + 26;
-      lines.forEach(function (parts) {
-        var tl = el('text', { y: ly, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '15', 'letter-spacing': '.5' }, g);
-        parts.forEach(function (pp, pi) { var sp = el('tspan', { fill: pp[1] }, tl); sp.textContent = (pi ? '  ·  ' : '') + pp[0]; });
-        ly += 21;
-      });
+      var nameLines = wrapWords(cl.kind === 'boss' ? '☠ ' + cl.name : cl.name, Math.max(14, Math.floor((w - 30) / 9)));
+      var nt = el('text', { y: nameY - (nameLines.length - 1) * 9, 'text-anchor': 'middle', fill: cl.kind === 'boss' ? '#f3c0b5' : '#f4efe4', 'font-family': cl.kind === 'room' || cl.kind === 'road' ? 'Barlow Condensed, Arial Narrow, sans-serif' : 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': cl.kind === 'room' || cl.kind === 'road' ? '18' : '16', 'letter-spacing': cl.kind === 'room' || cl.kind === 'road' ? '.4' : '2' }, lab);
+      nameLines.forEach(function (ln, li) { var sp = el('tspan', { x: 0, dy: li ? 19 : 0 }, nt); sp.textContent = cl.kind === 'room' || cl.kind === 'road' ? ln : ln.toUpperCase(); });
+      var sub = '', subc = '#a9b3ba';
+      if (cl.kind === 'room') {
+        if (result === 'cleared') { sub = '✓ cleared first time'; subc = '#8fc29a'; }
+        else if (result === 'retreat') { sub = '✕ needed a retreat'; subc = '#ee8a7a'; }
+        else if (isHere) { sub = 'the party is here · ' + pct(r.odds); subc = '#e8c46a'; }
+        else if (r.verdict === 'replan') { sub = '⚠ re-plan'; subc = '#ee8a7a'; }
+        else if (r.verdict === 'needs-buff') { sub = '⚠ needs a buff'; subc = '#e0be6a'; }
+        else { sub = 'DC ' + r.dc + ' · ' + pct(r.odds); subc = oddsColor(r.odds); }
+      } else if (cl.kind === 'wards') { sub = here > k ? '✓ the saves held' : here === k ? 'the Paladin is rolling' : 'the saving throws'; subc = here > k ? '#8fc29a' : here === k ? '#e8c46a' : '#a9b3ba'; }
+      else if (cl.kind === 'boss') { sub = here > k ? '✓ beaten' : here === k ? 'the fight is on' : 'DC ' + (Q.dc || '?'); subc = here > k ? '#8fc29a' : '#ee8a7a'; }
+      else if (cl.kind === 'road') { sub = typeof r.odds === 'number' ? pct(r.odds) + (typeof r.dc === 'number' ? ' · DC ' + r.dc : '') : 'sketched, not rated'; subc = typeof r.odds === 'number' ? oddsColor(r.odds) : '#a9b3ba'; if (r.chosen) sub = '▸ ' + sub; }
+      else { sub = 'Planned when a quest takes a road'; }
+      var st2 = el('text', { y: nameY + (nameLines.length - 1) * 10 + 24, 'text-anchor': 'middle', fill: subc, 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-weight': '600', 'font-size': '15', 'letter-spacing': '.6' }, lab); st2.textContent = sub;
+      if (isHere) {
+        el('polygon', { points: shape(cl).map(function (q) { return (q[0] * (1 + 16 / w)).toFixed(1) + ',' + (q[1] * (1 + 16 / h)).toFixed(1); }).join(' '), fill: 'none', stroke: '#e8c46a', 'stroke-width': '2', 'stroke-dasharray': '8 6', class: 'pulseline' }, g);
+        el('path', { d: 'M-9 ' + (-h / 2 - 40) + 'h18l-9 13z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.4', class: 'bob' }, g);
+      }
+      if (cl.kind !== 'seal') {
+        var show = function () { localMap.querySelectorAll('.chamber').forEach(function (x) { x.classList.toggle('sel', x === g); }); showRoom(i, m, cl, k, Q, here); };
+        g.addEventListener('click', show); g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(); } });
+      }
     });
-    if (Q && here === total) { var out = cells[total - 1]; var og = el('text', { x: out.x, y: out.y + out.h / 2 + 34, 'text-anchor': 'middle', fill: '#7fb08a', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '16', 'letter-spacing': '2' }, sv); og.textContent = 'THE PARTY HAS RETURNED TO TOWN'; }
+    if (Q && here === -1) el('path', { d: 'M' + (door.x - 9) + ' ' + (door.y - 50) + 'h18l-9 13z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.4', class: 'bob' }, sv);
+    if (Q && here === total) { var out = cells[total - 1]; var og = el('text', { x: out.x, y: out.y + out.h / 2 + 40, 'text-anchor': 'middle', fill: '#8fc29a', 'font-family': 'Cinzel, Georgia, serif', 'font-size': '14', 'letter-spacing': '3' }, sv); og.textContent = 'THE PARTY HAS RETURNED TO TOWN'; }
     if (narrow) { var cur = localMap.querySelector('.pulseline'); if (cur) cur.scrollIntoView({ block: 'center' }); }
   }
 
