@@ -6,6 +6,7 @@ Claude Code updates an installed plugin only when this version changes, so every
 
 **Changed**
 - **The world map, repainted** to match: shaded relief with mountain ranges, snow on the high ground and flatter lowlands, each hold's land inside a dotted border, a lake and a river kept clear of the holds, the road with a dark casing, and more land toward the horizon so the far holds don't sit on the world's edge.
+- **Smoke and haze.** Clouds and the fog over uncharted holds are real drifting smoke now: a texture drawn once when the page loads, rolled in two layers at different speeds. A misty haze sits on the horizon and follows it as you pan and zoom. In the dungeons, mist drifts through the dark and smoke curls off every torch. All of it stops for people who ask their system for reduced motion.
 - **The local and dungeon maps, repainted.** A hold's local map is shaded relief now, hills lit from the north-west in the world map's cold greys, with a dotted hold border, the land beyond it fading out, a river, thin pale roads, white place markers and names set on a soft dark glow. Dungeons are dark stone: rough rock, flagstone floors, chambers of different shapes and sizes, torchlight pooling in the rooms the party has been through and darkness over the rest, flickering torches, a rune circle in the Hall of Wards and a sigil in the boss's chamber. Each chamber shows its number, name and one line of state; click it for the Wizard's, the Fighter's and the crystal ball's odds with bars, the ready check and its enchantments.
 
 ## 0.4.5 (2026-12-04)

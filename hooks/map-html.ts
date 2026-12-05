@@ -99,10 +99,28 @@ const TEMPLATE = String.raw`<!doctype html>
   #waiting[hidden] { display: none; }
   #scrim { position: fixed; inset: 0; pointer-events: none;
     background: linear-gradient(180deg, rgba(8,10,13,.85) 0, rgba(8,10,13,0) 190px), linear-gradient(0deg, rgba(8,10,13,.8) 0, rgba(8,10,13,0) 120px); }
-  .cloud { position: absolute; border-radius: 50%; filter: blur(28px); opacity: .5;
-    background: radial-gradient(closest-side, rgba(230,236,240,.75), rgba(230,236,240,0)); animation: drift linear infinite; }
-  .fogbank { position: absolute; border-radius: 50%; filter: blur(22px); transform: translate(-50%, -50%);
-    background: radial-gradient(closest-side, rgba(222,228,232,.97), rgba(222,228,232,.6) 55%, rgba(222,228,232,0)); }
+  /* Smoke: a tiling texture drawn once at load (--smoke), drifted in two layers
+     at different speeds and scales inside a soft mask, so it billows. Only
+     transforms animate, which the browser composites cheaply. */
+  .smoke { position: absolute; overflow: hidden; pointer-events: none;
+    -webkit-mask-image: radial-gradient(closest-side, #000 25%, rgba(0,0,0,.55) 60%, transparent 100%);
+    mask-image: radial-gradient(closest-side, #000 25%, rgba(0,0,0,.55) 60%, transparent 100%); }
+  .smoke::before, .smoke::after { content: ''; position: absolute; top: -50%; left: 0; width: 300%; height: 200%;
+    background-image: var(--smoke); background-size: 380px 380px; animation: roll 70s linear infinite; }
+  .smoke::after { background-size: 560px 560px; opacity: .7; animation-duration: 110s; animation-direction: reverse; top: -30%; }
+  @keyframes roll { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-33.333%, 0, 0); } }
+  .cloud { opacity: .38; animation: drift linear infinite; }
+  .fogbank { transform: translate(-50%, -50%); opacity: .97; }
+  .fogbank::before { background-color: rgba(214,221,226,.55); }
+  #haze { position: fixed; left: 0; right: 0; top: 0; pointer-events: none; overflow: hidden;
+    background: linear-gradient(180deg, rgba(150,165,178,0) 0%, rgba(150,165,178,.07) 55%, rgba(190,202,212,.24) 86%, rgba(190,202,212,0) 100%); }
+  #haze::after { content: ''; position: absolute; left: 0; bottom: 0; width: 300%; height: 220px; opacity: .22;
+    background-image: var(--smoke); background-size: 520px 520px; animation: roll 140s linear infinite;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 45%, #000 70%, transparent); mask-image: linear-gradient(180deg, transparent, #000 45%, #000 70%, transparent); }
+  #localmap .mistroll { transform-box: fill-box; animation: roll 160s linear infinite; }
+  #localmap .mistroll.slow { animation-duration: 260s; animation-direction: reverse; }
+  @keyframes puff { 0% { transform: translate(0, 0) scale(.6); opacity: 0; } 15% { opacity: .5; } 100% { transform: translate(6px, -46px) scale(2.4); opacity: 0; } }
+  #localmap .puff { transform-box: fill-box; transform-origin: 50% 50%; animation: puff 3.6s ease-out infinite; }
   @keyframes drift { from { transform: translateX(-30vw); } to { transform: translateX(130vw); } }
   .loc { position: absolute; transform: translate(-50%, -100%); pointer-events: auto; cursor: pointer; text-align: center; }
   .loc svg { display: block; margin: 0 auto; filter: drop-shadow(0 2px 3px rgba(0,0,0,.8)); transition: transform .15s; }
@@ -221,6 +239,7 @@ const TEMPLATE = String.raw`<!doctype html>
   #localbar .real { font-size: 14px; color: var(--mist); letter-spacing: .05em; }
   #localbar .vil { font-size: 13px; letter-spacing: .1em; color: var(--blood); text-transform: uppercase; }
   #localmap { flex: 1; min-height: 0; padding: 0 20px 20px; }
+  #local { isolation: isolate; }
   #localmap svg { width: 100%; height: 100%; display: block; }
   #localmap .site { cursor: pointer; }
 
@@ -247,7 +266,7 @@ const TEMPLATE = String.raw`<!doctype html>
   #localmap .edge:hover text { fill: #fff; }
   @keyframes pulse { 0% { r: 20; opacity: .7; } 100% { r: 40; opacity: 0; } }
   #localmap .pulse { animation: pulse 2s ease-out infinite; }
-  body.local-open #compass, body.local-open header, body.local-open footer, body.local-open #home, body.local-open #overlay, body.local-open #clouds { display: none; }
+  body.local-open #compass, body.local-open header, body.local-open footer, body.local-open #home, body.local-open #overlay, body.local-open #clouds, body.local-open #haze { display: none; }
   @media (max-width: 820px) {
     #local { right: 0; bottom: calc(42vh + 20px); }
     #localbar { padding: 14px 14px 4px; }
@@ -257,11 +276,12 @@ const TEMPLATE = String.raw`<!doctype html>
     #localmap svg { height: auto; }
     #localnav { padding: 0 10px 8px; }
   }
-  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse, #localmap .bob, #localmap .pulseline, #localmap .flame, #localmap .glow { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse, #localmap .bob, #localmap .pulseline, #localmap .flame, #localmap .glow, .smoke::before, .smoke::after, #haze::after, #localmap .mistroll, #localmap .puff { animation: none; } }
 </style>
 </head>
 <body>
 <div id="stage"><div id="plane"></div></div>
+<div id="haze"></div>
 <div id="clouds"></div>
 <div id="scrim"></div>
 <div id="overlay"></div>
@@ -276,6 +296,28 @@ const TEMPLATE = String.raw`<!doctype html>
 <script>
 (function () {
   var EMBEDDED = JSON.parse(document.getElementById('data').textContent);
+  // A tiling smoke texture: periodic value noise in a few octaves, soft white
+  // billows on transparency. Drawn once, shared by every cloud, bank and mist.
+  (function makeSmoke() {
+    try {
+      var N = 256, cv = document.createElement('canvas'); cv.width = N; cv.height = N;
+      var cx2 = cv.getContext('2d'); if (!cx2) return;
+      var img = cx2.createImageData(N, N), acc = new Float32Array(N * N), s0 = 1337;
+      function r() { s0 = (s0 * 1103515245 + 12345) >>> 0; return s0 / 4294967296; }
+      [[4, .5], [8, .27], [16, .14], [32, .07], [64, .03]].forEach(function (oc) {
+        var P = oc[0], g = [], cell = N / P; for (var q = 0; q < P * P; q++) g.push(r());
+        for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+          var gx = x / cell, gy = y / cell, x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0;
+          fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+          var a = g[(y0 % P) * P + (x0 % P)], b = g[(y0 % P) * P + ((x0 + 1) % P)], c = g[((y0 + 1) % P) * P + (x0 % P)], d = g[((y0 + 1) % P) * P + ((x0 + 1) % P)];
+          acc[y * N + x] += oc[1] * (a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy);
+        }
+      });
+      for (var i2 = 0; i2 < N * N; i2++) { var v = Math.max(0, Math.min(1, (acc[i2] - 0.36) * 2.1)); img.data[i2 * 4] = 236; img.data[i2 * 4 + 1] = 240; img.data[i2 * 4 + 2] = 244; img.data[i2 * 4 + 3] = Math.round(v * v * (3 - 2 * v) * 255); }
+      cx2.putImageData(img, 0, 0);
+      document.documentElement.style.setProperty('--smoke', 'url(' + cv.toDataURL('image/png') + ')');
+    } catch (e) {}
+  })();
   function start(D) {
   var M = D.map, W = 2400, H = 1400;
   var NS = 'http://www.w3.org/2000/svg';
@@ -416,6 +458,7 @@ const TEMPLATE = String.raw`<!doctype html>
   }
   el('rect', { width: W, height: H, filter: 'url(#grain)' }, svg);
   holds.forEach(function (h) { h.anchor = el('circle', { cx: h.x, cy: h.y, r: 1, fill: 'none' }, svg); });
+  var horizon = el('circle', { cx: W / 2, cy: H * 0.04, r: 1, fill: 'none' }, svg), hazeEl = document.getElementById('haze');
 
   // --- Overlay: each hold's keep, drawn upright like a signpost.
   var overlay = document.getElementById('overlay'), clouds = document.getElementById('clouds');
@@ -440,7 +483,7 @@ const TEMPLATE = String.raw`<!doctype html>
     var villain = h.arc.villain ? '<div class="vline">☠ ' + esc(h.arc.villainLore || h.arc.villain) + (h.fog ? ' (rumored)' : '') + '</div>' : '';
     var names = '<div class="name">' + esc(h.arc.lore || h.arc.name) + '</div>' + (h.arc.lore ? '<div class="real">' + esc(h.arc.name) + '</div>' : '');
     if (h.fog) {
-      var bank = document.createElement('div'); bank.className = 'fogbank'; clouds.appendChild(bank); h.bank = bank;
+      var bank = document.createElement('div'); bank.className = 'smoke fogbank'; clouds.appendChild(bank); h.bank = bank;
       d.innerHTML = '<div class="label"><div class="chapline">' + chap + '</div>' + names + villain + '</div>';
       h.rank = 6;
     } else {
@@ -467,7 +510,7 @@ const TEMPLATE = String.raw`<!doctype html>
     ld.onclick = showBoss; ld.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBoss(); } };
     overlay.appendChild(ld); lair.node = ld;
   }
-  for (var c = 0; c < 9; c++) { var w = document.createElement('div'); w.className = 'cloud'; var sz = 260 + rnd() * 420; w.style.width = sz + 'px'; w.style.height = sz * 0.45 + 'px'; w.style.top = (rnd() * 90) + 'vh'; w.style.animationDuration = (90 + rnd() * 90) + 's'; w.style.animationDelay = (-rnd() * 180) + 's'; clouds.appendChild(w); }
+  for (var c = 0; c < 9; c++) { var w = document.createElement('div'); w.className = 'smoke cloud'; var sz = 320 + rnd() * 480; w.style.width = sz + 'px'; w.style.height = sz * 0.45 + 'px'; w.style.top = (rnd() * 90) + 'vh'; w.style.animationDuration = (90 + rnd() * 90) + 's'; w.style.animationDelay = (-rnd() * 180) + 's'; clouds.appendChild(w); }
 
   // --- The detail panel: a hold and the milestones inside it.
   var panel = document.getElementById('panel');
@@ -781,6 +824,7 @@ const TEMPLATE = String.raw`<!doctype html>
     el('stop', { offset: '0%', 'stop-color': '#f0a54a', 'stop-opacity': '.22' }, warm); el('stop', { offset: '100%', 'stop-color': '#f0a54a', 'stop-opacity': '0' }, warm);
     var red = el('radialGradient', { id: 'redl' }, df);
     el('stop', { offset: '0%', 'stop-color': '#d0503f', 'stop-opacity': '.3' }, red); el('stop', { offset: '100%', 'stop-color': '#d0503f', 'stop-opacity': '0' }, red);
+    var pb = el('filter', { id: 'puffblur', x: '-100%', y: '-100%', width: '300%', height: '300%' }, df); el('feGaussianBlur', { stdDeviation: '2.2' }, pb);
     var flameg = el('radialGradient', { id: 'flameg' }, df);
     el('stop', { offset: '0%', 'stop-color': '#ffd27a', 'stop-opacity': '.85' }, flameg); el('stop', { offset: '100%', 'stop-color': '#ff9a3c', 'stop-opacity': '0' }, flameg);
     el('rect', { width: VW, height: VH, fill: '#2a2f35', filter: 'url(#rockf)' }, sv);
@@ -827,11 +871,25 @@ const TEMPLATE = String.raw`<!doctype html>
       if (lit(0)) runs[0].forEach(function (q) { el('ellipse', { cx: q.x, cy: q.y, rx: 70, ry: 70, fill: 'url(#hole)' }, dm); });
     }
     el('rect', { width: VW, height: VH, fill: '#020304', opacity: Q ? .78 : .5, mask: 'url(#dark)', 'pointer-events': 'none' }, sv);
+    // Mist drifting through the dark: the shared smoke texture, tiled and rolled slowly in two layers.
+    var smoke = (getComputedStyle(document.documentElement).getPropertyValue('--smoke') || '').trim().replace(/^url\(["']?/, '').replace(/["']?\)$/, '');
+    if (smoke.indexOf('data:') === 0) {
+      [[420, ''], [640, ' slow']].forEach(function (lay, li) {
+        var pt = el('pattern', { id: 'smk' + li, width: lay[0], height: lay[0], patternUnits: 'userSpaceOnUse' }, df);
+        el('image', { href: smoke, width: lay[0], height: lay[0] }, pt);
+      });
+      var clip = el('clipPath', { id: 'dclip' }, df); el('rect', { width: VW, height: VH }, clip);
+      var mg = el('g', { 'clip-path': 'url(#dclip)', opacity: Q ? .13 : .1, style: 'mix-blend-mode:screen', 'pointer-events': 'none' }, sv);
+      el('rect', { class: 'mistroll', width: VW * 3, height: VH, fill: 'url(#smk0)' }, mg);
+      el('rect', { class: 'mistroll slow', width: VW * 3, height: VH, fill: 'url(#smk1)', opacity: .8 }, mg);
+    }
     function pct(x) { return Math.round(x * 100) + '%'; }
     function torch(g, x, y) {
       el('circle', { cx: x, cy: y + 10, r: 34, fill: 'url(#flameg)', opacity: .5, class: 'glow' }, g);
       el('rect', { x: x - 3, y: y + 2, width: 6, height: 12, fill: '#2b2118', stroke: '#0b0806', 'stroke-width': '1' }, g);
       el('path', { d: 'M' + x + ' ' + (y - 10) + 'c4 5 6 8 4 11c-1 2-3 3-4 3c-2 0-4-1-4-4c0-3 2-5 4-10z', fill: '#ffcf6a', class: 'flame' }, g);
+      // Smoke curling up off the flame.
+      for (var pf = 0; pf < 3; pf++) el('circle', { cx: x, cy: y - 14, r: 4, fill: '#b9bec4', filter: 'url(#puffblur)', class: 'puff', style: 'animation-delay:' + (-pf * 1.2 - (x % 7) * 0.13).toFixed(2) + 's' }, g);
     }
     cells.concat(Q ? [] : [seal]).forEach(function (cl, k) {
       var r = cl.r, result = r && r.result, isHere = Q && k === here, on = lit(k);
@@ -939,6 +997,7 @@ const TEMPLATE = String.raw`<!doctype html>
   }
   function frame() {
     var cw = compass.clientWidth, mid = window.innerWidth / 2, heading = ((-cam.x / 6) % 360 + 360) % 360;
+    var hz = horizon.getBoundingClientRect().top; hazeEl.style.height = Math.max(0, hz + 150) + 'px';
     stops.forEach(function (s) {
       var b = s.anchor.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
       if (s.node) { s.node.style.left = x + 'px'; s.node.style.top = y + 'px'; }
