@@ -188,7 +188,39 @@ const TEMPLATE = String.raw`<!doctype html>
     .hold .name { font-size: 14px; }
     .hold .real, .hold .vline { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive { animation: none; } }
+  /* The local map: a hold seen from above, its milestones as places on its land. */
+  #local { position: fixed; inset: 0; right: 380px; z-index: 3; background: #1e242a; display: flex; flex-direction: column; }
+  #local[hidden] { display: none; }
+  #localbar { display: flex; align-items: center; gap: 16px; padding: 18px 28px 6px; }
+  #localbar .where { min-width: 0; }
+  #localbar .kick { font-size: 12px; letter-spacing: .3em; color: var(--dim); text-transform: uppercase; }
+  #localbar h2 { margin: 2px 0 0; font: 700 22px var(--title); letter-spacing: .14em; text-transform: uppercase; text-shadow: 0 2px 8px #000; }
+  #localbar .real { font-size: 14px; color: var(--mist); letter-spacing: .05em; }
+  #localbar .vil { font-size: 13px; letter-spacing: .1em; color: var(--blood); text-transform: uppercase; }
+  #localmap { flex: 1; min-height: 0; padding: 0 20px 20px; }
+  #localmap svg { width: 100%; height: 100%; display: block; }
+  #localmap .site { cursor: pointer; }
+  #localmap .site text { paint-order: stroke; stroke: #262d34; stroke-width: 5px; stroke-linejoin: round; }
+  #localnav { display: flex; justify-content: space-between; gap: 12px; padding: 0 28px 18px; }
+  #localnav button { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #localmap .site:focus { outline: none; }
+  #localmap .site:focus .halo, #localmap .site:hover .halo { opacity: .55; }
+  #localmap .site.sel .halo { opacity: .9; }
+  #localmap .edge { cursor: pointer; }
+  #localmap .edge:hover text { fill: #fff; }
+  @keyframes pulse { 0% { r: 20; opacity: .7; } 100% { r: 40; opacity: 0; } }
+  #localmap .pulse { animation: pulse 2s ease-out infinite; }
+  body.local-open #compass, body.local-open header, body.local-open footer, body.local-open #home, body.local-open #overlay, body.local-open #clouds { display: none; }
+  @media (max-width: 820px) {
+    #local { right: 0; bottom: calc(42vh + 20px); }
+    #localbar { padding: 14px 14px 4px; }
+    #localbar h2 { font-size: 16px; }
+    #localbar .real, #localbar .vil { display: none; }
+    #localmap { padding: 0 6px 6px; overflow-y: auto; }
+    #localmap svg { height: auto; }
+    #localnav { padding: 0 10px 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse { animation: none; } }
 </style>
 </head>
 <body>
@@ -201,7 +233,8 @@ const TEMPLATE = String.raw`<!doctype html>
 <aside id="panel" aria-live="polite"></aside>
 <div id="waiting">Unrolling the map…</div>
 <button id="home" type="button">◉ Where we are</button>
-<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a location</span><span id="lvl"></span><span id="upd"></span></footer>
+<section id="local" hidden aria-label="Local map"><div id="localbar"><button id="back" type="button">← World map</button><div class="where" id="localwhere"></div></div><div id="localmap"></div><nav id="localnav" aria-label="Neighbouring holds"></nav></section>
+<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a hold to enter it</span><span><span class="key">Esc</span>back out</span><span id="lvl"></span><span id="upd"></span></footer>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 (function () {
@@ -365,8 +398,8 @@ const TEMPLATE = String.raw`<!doctype html>
       h.rank = h.state === 'frontier' ? 0 : h.state === 'foresight' ? 3 : 4;
     }
     d.title = h.arc.lore ? h.arc.lore + ' — ' + h.arc.name : h.arc.name;
-    d.onclick = function () { select(i); };
-    d.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } };
+    d.onclick = function () { select(i); openLocal(i); };
+    d.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); openLocal(i); } };
     overlay.appendChild(d); h.node = d; locs.push(h);
   });
   if (lair) {
@@ -433,11 +466,145 @@ const TEMPLATE = String.raw`<!doctype html>
     if (!a.milestones.length) h += '<div class="text" style="color:var(--dim)">No milestones charted.</div>';
     panel.innerHTML = h;
     panel.querySelectorAll('.ms').forEach(function (row) {
-      var go = function () { var id = row.getAttribute('data-ms'); var now = open === id ? '' : id; store.set('dnd-map-ms-' + a.id, now); select(i, now || '-'); };
+      var go = function () { var id = row.getAttribute('data-ms'); var now = open === id ? '' : id; store.set('dnd-map-ms-' + a.id, now); select(i, now || '-'); if (localAt === i) localMap.querySelectorAll('.site').forEach(function (x) { x.classList.toggle('sel', x.getAttribute('data-ms') === now); }); };
       row.querySelector('.mshead').onclick = go;
       row.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
     });
   }
+
+  // --- The local map: click into a hold and see its land from above, its
+  // milestones as places along the trail, like a hold's local map.
+  var localEl = document.getElementById('local'), localMap = document.getElementById('localmap'), localWhere = document.getElementById('localwhere'), localNav = document.getElementById('localnav');
+  var localAt = -1;
+  function wrapWords(text, max) {
+    var words = String(text).split(/\s+/), lines = [''], i;
+    for (i = 0; i < words.length; i++) {
+      var cur = lines[lines.length - 1];
+      if (cur && (cur + ' ' + words[i]).length > max) { if (lines.length === 2) { lines[1] = (cur + ' ' + words.slice(i).join(' ')).slice(0, max - 1).replace(/\s+\S*$/, '') + '…'; return lines; } lines.push(words[i]); }
+      else lines[lines.length - 1] = cur ? cur + ' ' + words[i] : words[i];
+    }
+    return lines;
+  }
+  function closeLocal() {
+    localAt = -1; localEl.hidden = true; document.body.classList.remove('local-open'); store.set('dnd-map-local', '');
+  }
+  function openLocal(i, focusMs) {
+    var hd = holds[i]; if (!hd || hd.fog) { closeLocal(); return; }
+    localAt = i; localEl.hidden = false; document.body.classList.add('local-open'); store.set('dnd-map-local', String(i));
+    var a = hd.arc, ms = a.milestones;
+    localWhere.innerHTML = '<div class="kick">Chapter ' + (hd.ai + 1) + ' · local map</div><h2>' + esc(a.lore || a.name) + '</h2>' +
+      (a.lore ? '<div class="real">' + esc(a.name) + '</div>' : '') + (a.villain ? '<div class="vil">☠ ' + esc(a.villainLore || a.villain) + '</div>' : '');
+    // A rng of its own, so each hold keeps its own land between visits.
+    var ls = 7; for (var c0 = 0; c0 < a.id.length; c0++) ls = (ls * 33 + a.id.charCodeAt(c0)) >>> 0;
+    function lr() { ls = (ls + 0x6D2B79F5) >>> 0; var t = ls; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+    // On a phone the hold is drawn tall, one place under the next, and scrolls.
+    var narrow = window.innerWidth <= 820;
+    var n = Math.max(ms.length, 1), lc = narrow ? 1 : n <= 3 ? n : n <= 9 ? 3 : 4, lrw = Math.ceil(n / lc);
+    var VW = narrow ? 560 : 1200, VH = narrow ? 140 + n * 230 : Math.max(700, 250 + lrw * 210), mx = narrow ? 80 : 170, my = narrow ? 110 : 150;
+    var cellW = (VW - 2 * mx) / lc, cellH = (VH - my - 120) / lrw;
+    var sites = ms.map(function (m, k) {
+      var r = Math.floor(k / lc), cc = k % lc; if (r % 2) cc = lc - 1 - cc;
+      if (narrow) return { m: m, x: VW / 2 + (k % 2 ? 1 : -1) * 70 + (lr() - 0.5) * 30, y: my + 60 + k * 230 };
+      return { m: m, x: mx + cellW * (cc + 0.5) + (lr() - 0.5) * cellW * 0.35, y: my + cellH * (r + 0.4) + (lr() - 0.5) * 50 };
+    });
+    localMap.innerHTML = '';
+    var sv = el('svg', { viewBox: '0 0 ' + VW + ' ' + VH, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': 'Local map of ' + (a.lore || a.name) }, localMap);
+    var df = el('defs', {}, sv);
+    var lg = el('radialGradient', { id: 'lground', cx: '50%', cy: '45%', r: '70%' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#59626b' }, lg); el('stop', { offset: '70%', 'stop-color': '#3a424a' }, lg); el('stop', { offset: '100%', 'stop-color': '#232a31' }, lg);
+    var gr = el('filter', { id: 'lgrain', x: '0', y: '0', width: '100%', height: '100%' }, df);
+    el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.85', numOctaves: '2', seed: '3' }, gr);
+    el('feColorMatrix', { type: 'matrix', values: '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .08 0' }, gr);
+    var sf = el('filter', { id: 'lsoft' }, df); el('feGaussianBlur', { stdDeviation: '14' }, sf);
+    el('rect', { width: VW, height: VH, fill: '#1e242a' }, sv);
+    // The hold's border: an uneven line of land, the world beyond it in shadow.
+    var cx = VW / 2, cy = VH / 2, pts = [], steps = 28;
+    for (var b = 0; b < steps; b++) { var ang = (b / steps) * Math.PI * 2, rr = 0.9 + lr() * 0.12; pts.push((cx + Math.cos(ang) * (VW / 2 - 24) * rr).toFixed(1) + ',' + (cy + Math.sin(ang) * (VH / 2 - 24) * rr).toFixed(1)); }
+    el('polygon', { points: pts.join(' '), fill: 'url(#lground)', stroke: '#c9d2d8', 'stroke-opacity': '.35', 'stroke-width': '2', 'stroke-dasharray': '10 8', 'stroke-linejoin': 'round' }, sv);
+    function nearSite(x, y, d) { for (var q = 0; q < sites.length; q++) { var dx = sites[q].x - x, dy = sites[q].y + 40 - y; if (dx * dx / 1.8 + dy * dy < d * d) return true; } return false; }
+    // Hills: rings of contour around each summit, kept off the places and their names.
+    for (var hl = 0; hl < 26; hl++) {
+      var hx = 60 + lr() * (VW - 120), hy = 60 + lr() * (VH - 120), hr = 40 + lr() * 70;
+      if (nearSite(hx, hy, hr + 90)) continue;
+      for (var ring = 4; ring >= 1; ring--) {
+        var rp = [], rs = 20, wob = lr() * 10;
+        for (var e2 = 0; e2 < rs; e2++) { var an = (e2 / rs) * Math.PI * 2, wr = hr * ring / 4 * (0.85 + 0.25 * Math.sin(an * 3 + wob)); rp.push((hx + Math.cos(an) * wr * 1.2).toFixed(1) + ',' + (hy + Math.sin(an) * wr).toFixed(1)); }
+        el('polygon', { points: rp.join(' '), fill: ring === 1 ? '#8f98a0' : '#5d666f', 'fill-opacity': ring === 1 ? '.5' : '.18', stroke: '#e9e4d8', 'stroke-opacity': '.13', 'stroke-width': '1.2' }, sv);
+      }
+    }
+    // A river, and woods by the trail.
+    var ry0 = VH * (0.25 + lr() * 0.5);
+    el('path', { d: 'M -10 ' + ry0 + ' C ' + VW * 0.3 + ' ' + (ry0 - 120 + lr() * 240) + ' ' + VW * 0.6 + ' ' + (ry0 - 120 + lr() * 240) + ' ' + (VW + 10) + ' ' + (VH * (0.3 + lr() * 0.4)), fill: 'none', stroke: '#4c5d6b', 'stroke-width': '9', 'stroke-opacity': '.75', 'stroke-linecap': 'round' }, sv);
+    for (var w = 0; w < 260; w++) { var wx = 40 + lr() * (VW - 80), wy = 40 + lr() * (VH - 80); if (nearSite(wx, wy, 80)) continue; if (lr() < 0.55) continue; el('circle', { cx: wx, cy: wy, r: 3 + lr() * 4, fill: '#25332c', opacity: .85 }, sv); }
+    // The trail through the hold: in from the last chapter, out toward the next.
+    var first = sites[0], last = sites[sites.length - 1];
+    var inPt = narrow ? { x: first ? first.x : cx, y: 10 } : first ? { x: 10, y: first.y } : { x: 10, y: cy };
+    var outPt = narrow ? { x: last ? last.x : cx, y: VH - 10 } : last ? { x: lrw % 2 ? VW - 10 : 10, y: last.y + (lrw % 2 ? 0 : 60) } : { x: VW - 10, y: cy };
+    var trail = [inPt].concat(sites).concat([outPt]);
+    function bend(p) { var d = 'M' + p[0].x + ' ' + p[0].y; for (var t2 = 1; t2 < p.length; t2++) { var p0 = p[t2 - 1], p1 = p[t2]; if (narrow) { d += ' C' + p0.x + ' ' + ((p0.y + p1.y) / 2 + 40) + ' ' + p1.x + ' ' + ((p0.y + p1.y) / 2 - 40) + ' ' + p1.x + ' ' + p1.y; } else if (Math.abs(p0.y - p1.y) > cellH * 0.5) { var side = p0.x > VW / 2 ? 1 : -1, bx = Math.min(VW - 40, Math.max(40, Math.max(p0.x, p1.x) * (side > 0 ? 1 : 0) + Math.min(p0.x, p1.x) * (side > 0 ? 0 : 1) + side * 150)); d += ' C' + bx + ' ' + p0.y + ' ' + bx + ' ' + p1.y + ' ' + p1.x + ' ' + p1.y; } else { var mxp = (p0.x + p1.x) / 2; d += ' C' + mxp + ' ' + (p0.y - 30) + ' ' + mxp + ' ' + (p1.y + 30) + ' ' + p1.x + ' ' + p1.y; } } return d; }
+    var nextIdx = hd.next ? ms.indexOf(hd.next) : ms.length;
+    var walkedTo = hd.state === 'reached' ? trail.length : nextIdx + 1;
+    el('path', { d: bend(trail), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '3', 'stroke-opacity': '.35', 'stroke-dasharray': '10 10', 'stroke-linecap': 'round' }, sv);
+    if (walkedTo > 0 && hd.state !== 'foresight' && hd.state !== 'ahead') el('path', { d: bend(trail.slice(0, walkedTo + (hd.state === 'reached' ? 0 : 1))), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '4.5', 'stroke-opacity': '.8', 'stroke-linecap': 'round' }, sv);
+    el('rect', { width: VW, height: VH, filter: 'url(#lgrain)', 'pointer-events': 'none' }, sv);
+    localNav.innerHTML = '';
+    [[i - 1, '← '], [i + 1, '']].forEach(function (pair) {
+      var to = holds[pair[0]]; if (!to) { localNav.appendChild(document.createElement('span')); return; }
+      var bt = document.createElement('button'); bt.type = 'button';
+      bt.textContent = pair[1] + 'Chapter ' + (to.ai + 1) + ' · ' + (to.fog ? 'Uncharted' : (to.arc.lore || to.arc.name)) + (pair[1] ? '' : ' →');
+      bt.onclick = function () { select(pair[0]); if (to.fog) closeLocal(); else openLocal(pair[0]); };
+      localNav.appendChild(bt);
+    });
+    // The places.
+    var KEEP = 'M-16 18V-2h4v-5h3v5h3v-14h-3v-6h4v3h3v-3h4v3h3v-3h4v6h-3v14h3v-5h3v5h4v20z';
+    sites.forEach(function (st, k) {
+      var m = st.m, reached = m.status === 'reached', isNext = hd.state === 'frontier' && hd.next && m.id === hd.next.id;
+      var risk = riskOf(m), alive = bossesAt(m.id).filter(function (x) { return x.status === 'alive'; }).length, beaten = bossesAt(m.id).length - alive;
+      var keyB = reached ? 0 : keysFor(m.id).reduce(function (t3, x) { return t3 + x.bonus; }, 0);
+      var underway = D.quest && D.quest.milestone === m.id;
+      var g = el('g', { class: 'site' + (focusMs === m.id ? ' sel' : ''), transform: 'translate(' + st.x.toFixed(1) + ' ' + st.y.toFixed(1) + ')', tabindex: '0', role: 'button', 'aria-label': (m.lore || m.name) + (reached ? ', reached' : isNext ? ', the party is here' : '') }, sv);
+      g.setAttribute('data-ms', m.id);
+      el('circle', { class: 'halo', r: 34, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2', opacity: 0 }, g);
+      if (isNext) el('circle', { class: 'pulse', r: 20, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2' }, g);
+      el('ellipse', { cx: 0, cy: 20, rx: 26, ry: 7, fill: '#000', opacity: .35 }, g);
+      el('path', { d: KEEP, fill: reached ? '#e9e4d8' : isNext ? '#ffffff' : hd.state === 'foresight' ? 'none' : '#2d353c', stroke: hd.state === 'foresight' ? '#9aa4ab' : '#0d1014', 'stroke-width': '1.6', 'stroke-dasharray': hd.state === 'foresight' ? '3 2' : '' }, g);
+      if (reached) el('path', { d: 'M-7 4l5 5 10-11', fill: 'none', stroke: '#3b6b4c', 'stroke-width': '3.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
+      if (isNext) el('path', { d: 'M-9 -44h18l-9 14z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5' }, g);
+      if (underway) { el('path', { d: 'M16 -26v26', stroke: '#e9e4d8', 'stroke-width': '2' }, g); el('path', { d: 'M16 -26h14l-4 5 4 5h-14z', fill: '#e8c46a' }, g); }
+      if (alive) { var sk = el('g', { transform: 'translate(-30 -26)' }, g); el('circle', { r: 11, fill: '#3a1210', stroke: '#e0584a', 'stroke-width': '1.5' }, sk); var tt = el('text', { 'text-anchor': 'middle', y: 5, 'font-size': '13' }, sk); tt.textContent = '☠'; }
+      var ty = 46;
+      var nm = el('text', { y: ty, 'text-anchor': 'middle', fill: reached ? '#c9d2d8' : '#ffffff', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '17', 'letter-spacing': '2' }, g);
+      wrapWords((m.lore || m.name).toUpperCase(), 24).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 20 : 0 }, nm); sp.textContent = line; if (li) ty += 20; });
+      if (m.lore) { var rl = el('text', { y: ty + 20, 'text-anchor': 'middle', fill: '#a9b3ba', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '15' }, g);
+        wrapWords(m.name, 34).forEach(function (line, li) { var sp = el('tspan', { x: 0, dy: li ? 17 : 0 }, rl); sp.textContent = line; if (li) ty += 17; }); ty += 20; }
+      var marks = [];
+      if (reached) marks.push(['✓ reached', '#7fb08a']);
+      else {
+        if (risk.best !== null) marks.push([Math.round(risk.best * 100) + '%', oddsColor(risk.best)]);
+        else marks.push([hd.state === 'foresight' ? 'foresight' : 'not rated', '#8a949c']);
+        if (risk.needs !== null) marks.push(['⚠ L' + risk.needs, '#e07a6a']);
+        if (keyB) marks.push(['🗝 +' + keyB, '#e8c46a']);
+      }
+      if (alive) marks.push(['☠ ' + alive + ' standing', '#e0584a']);
+      else if (beaten) marks.push(['☠ beaten', '#7fb08a']);
+      var mk = el('text', { y: ty + 22, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '16', 'font-weight': '600', 'letter-spacing': '1' }, g);
+      marks.forEach(function (mm, mi) { var sp = el('tspan', { fill: mm[1] }, mk); sp.textContent = (mi ? '  ·  ' : '') + mm[0]; });
+      // One generous target for the whole place: icon, names and marks.
+      var hit = el('rect', { x: -120, y: -50, width: 240, height: ty + 82, fill: 'transparent' }, g); g.insertBefore(hit, g.firstChild);
+      var pick = function () { localMap.querySelectorAll('.site').forEach(function (x) { x.classList.toggle('sel', x === g); }); store.set('dnd-map-ms-' + a.id, m.id); select(i, m.id); };
+      g.addEventListener('click', pick); g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); } });
+    });
+    // On a phone, scroll to the place that matters: the one picked, or where the party stands.
+    if (narrow) { var want = localMap.querySelector('.site.sel') || (hd.next ? localMap.querySelector('.site[data-ms="' + hd.next.id.replace(/"/g, '') + '"]') : null); if (want) want.scrollIntoView({ block: 'center' }); }
+    if (!ms.length) { var nt = el('text', { x: cx, y: cy, 'text-anchor': 'middle', fill: '#8a949c', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '20' }, sv); nt.textContent = 'No milestones charted in this hold yet.'; }
+  }
+  document.getElementById('back').onclick = closeLocal;
+  var wasNarrow = window.innerWidth <= 820;
+  window.addEventListener('resize', function () {
+    var now = window.innerWidth <= 820; if (now === wasNarrow) return; wasNarrow = now;
+    if (localAt >= 0) { var hd = holds[localAt]; openLocal(localAt, hd ? store.get('dnd-map-ms-' + hd.arc.id) || undefined : undefined); }
+  });
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && localAt >= 0) closeLocal(); });
 
   // --- Camera: tilt, pan and zoom, kept across refreshes.
   var plane = document.getElementById('plane'), stage = document.getElementById('stage');
@@ -503,6 +670,8 @@ const TEMPLATE = String.raw`<!doctype html>
   apply();
   var savedSel = store.get('dnd-map-sel'), sel = savedSel === null ? -1 : Number(savedSel);
   select(holds[sel] ? sel : frontier ? holds.indexOf(frontier) : 0);
+  var savedLocal = store.get('dnd-map-local');
+  if (savedLocal) { var li = Number(savedLocal), hl0 = holds[li]; if (hl0) openLocal(li, store.get('dnd-map-ms-' + hl0.arc.id) || undefined); }
   requestAnimationFrame(frame);
   }
 

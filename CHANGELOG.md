@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.4.5 (2026-12-04)
+
+**New**
+- **Local maps.** Click a keep on the illustrated map to enter its hold: a top-down map of its land with each milestone as a place on the trail through it, drawn cleared, current or ahead, with its odds, ⚠ when it's above the party's level, keys, mini bosses standing or beaten, and a flag where a quest is underway. Click a place to open its roads and foes in the panel, step on to the neighbouring holds, or press Esc for the world map. The view survives the map's refreshes, and on a phone the hold is drawn tall and scrolls.
+
 ## 0.4.4 (2026-12-04)
 
 **Fixed**
