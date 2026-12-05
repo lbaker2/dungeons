@@ -66,3 +66,5 @@ When the last milestone of the current arc falls, or the villain turns out to be
 4. Record the whole map with `map_update`. Milestones already reached stay reached.
 
 A villain that turned out different is a pivot, not a failure. Say so to the player.
+
+Once the map is drawn, the Bard briefs the player on the campaign (dungeons:briefing), and the player can question the party at the council (dungeons:council).

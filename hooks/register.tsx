@@ -520,6 +520,8 @@ async function writeMapFile($: EngineInterface): Promise<void> {
                 ball: reading ? Math.round(reading.chance * 100) : null,
                 result: scored ? (scored.cleared ? 'cleared' : 'retreat') : null,
                 enchanted: c.enchantments.some(x => x.rooms.length === 0 || x.rooms.includes(r.id)),
+                fighters: (c.crawl?.started ?? []).filter(x => x.id === r.id).length,
+                handoff: (c.crawl?.handoffs ?? []).find(h => h.room === r.id)?.text ?? null,
               }
             }),
           }
@@ -1000,6 +1002,23 @@ export const register: Register = (on, options) => {
     })
 
     await $.tool.register({
+      name: 'short_rest',
+      title: 'Short rest',
+      isDeferred: false,
+      description:
+        'The party rests after a room, before a fresh Fighter takes the next one. Record the Bard\'s handoff: what was built, the commit, what surprised, and what the next room needs to know, in a few lines. ' +
+        'The next Fighter gets it in its brief on its own. The plugin holds the next Fighter at the door until the party has rested after every room a Fighter came back from. Rest after a retreat too: the handoff says what went wrong.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          room: { type: 'string', description: 'The room the party just came out of.' },
+          handoff: { type: 'string', description: 'The Bard\'s handoff, a few lines, under 600 characters.' },
+        },
+        required: ['room', 'handoff'],
+      },
+    })
+
+    await $.tool.register({
       name: 'herald',
       title: 'Herald',
       isDeferred: false,
@@ -1430,6 +1449,7 @@ export const register: Register = (on, options) => {
       c.retreats = 0
       c.pendingRetreat = false
       c.bossRolled = false
+      c.crawl = { started: [], finished: [], rested: [], handoffs: [] }
       // The last quest's Court is over: its buffs go back to the armory's shelves.
       if (before.stage === 'court') c.party = c.party.map(m => ({ ...m, buffs: [] }))
       c.armory = null
@@ -2164,6 +2184,33 @@ export const register: Register = (on, options) => {
     return { result: `☠ ${boss.id} ${name} stands at ${ms.name}${status === 'defeated' ? ', already beaten' : ' until a quest beats it'}.` }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
+  // --- The short rest: a regroup between rooms ---------------------------------
+
+  on('tool.run', { tool: 'mcp__dungeons__short_rest' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (!c || c.rooms.length === 0) return { result: 'No rooms are planned, so there is nothing to rest from.' }
+    const id = str(a.room, 20)
+    const room = c.rooms.find(r => r.id === id)
+    const cr = c.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
+    if (!room) return { result: `No room ${id || '(none given)'}. Rooms: ${c.rooms.map(r => r.id).join(', ')}.` }
+    if (!cr.started.some(x => x.id === id)) return { result: `No Fighter has been into ${id} yet: there is nothing to rest from.` }
+    const handoff = str(a.handoff, 600)
+    if (!handoff) return { result: 'The rest needs the Bard\'s handoff: what was built, the commit, what surprised, what the next room needs.' }
+    await update($, campaign, x => (x ? { ...x, crawl: { ...cr, rested: [...new Set([...cr.rested, id])], handoffs: [...cr.handoffs.filter(h => h.room !== id), { room: id, text: handoff }].slice(-12) } } : x))
+    openPane($)
+    const n = c.rooms.indexOf(room) + 1
+    await log($, 'Bard', 'campaign', `🔥 short rest after room ${n}, ${room.name}: ${handoff}`)
+    const next = c.rooms.find(r => !c.resolved.includes(r.id) && r.id !== id)
+    return {
+      result: [
+        `The party rests after ${id}. The next Fighter gets this handoff in its brief.`,
+        `Show the player where things stand in a line: rooms cleared of ${c.rooms.length}, the last roll, anything surprising, and ask before going on if something looks off.`,
+        next ? `Then send a fresh Fighter into ${next.id} ("${next.name}"), its brief starting with "Room: ${next.id}".` : 'Every room has been entered: when they are all cleared, go to the saving throws (dungeons:saves).',
+      ].join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- The Herald: questions for people, when the answer is in someone's head --
 
   on('tool.run', { tool: 'mcp__dungeons__herald' }, async ($, e) => {
@@ -2589,6 +2636,45 @@ export const register: Register = (on, options) => {
       }
       if (cls === 'fighter') {
         const cur = await read($, campaign)
+        if (cur && cur.stage === 'crawl' && (cur.readiness?.ready ?? false) && cur.rooms.length > 0) {
+          // One room per Fighter, and a short rest between rooms, so no Fighter
+          // carries a whole dungeon in its head.
+          const named = /^\s*room:\s*([A-Za-z0-9_-]+)\s*$/im.exec(e.prompt)?.[1] ?? ''
+          const room = cur.rooms.find(r => r.id === named)
+          if (!room) {
+            await log($, 'Fighter', 'turn', 'was held at the door: the brief named no single room')
+            return {
+              deny: `One room per Fighter. Start the brief with a line "Room: <id>" naming the one room this Fighter clears (${cur.rooms.map(r => r.id).join(', ')}). Each room gets a fresh Fighter, with a short rest between rooms (dungeons:crawl).`,
+            }
+          }
+          const cr = cur.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
+          const startedIds = [...new Set(cr.started.map(x => x.id))]
+          const owed = startedIds.filter(id => id !== room.id && (cur.resolved.includes(id) || cr.finished.includes(id)) && !cr.rested.includes(id))
+          if (owed.length > 0) {
+            await log($, 'Fighter', 'turn', `was held at the door of ${room.id}: the party hasn't rested after ${owed.join(', ')}`)
+            return {
+              deny: `Take a short rest first. The Bard writes the handoff for ${owed.join(', ')} (what was built, the commit, what surprised, what the next room needs), and the DM records it with short_rest. Then send a fresh Fighter into ${room.id}.`,
+            }
+          }
+          const n = cur.rooms.indexOf(room) + 1
+          const tries = cr.started.filter(x => x.id === room.id).length
+          await update($, campaign, c => (c ? { ...c, crawl: { ...cr, started: [...cr.started, { id: room.id, at: Date.now() }], finished: cr.finished.filter(x => x !== room.id) } } : c))
+          const notes = cr.handoffs.slice(-2).map(h => `After ${h.room}: ${h.text}`)
+          const brief = [
+            `Your room, and only this room: ${room.id} (${n} of ${cur.rooms.length}), "${room.name}", DC ${room.dc}, the Wizard's odds ${pct(room.odds)}.${tries > 0 ? ` Attempt ${tries + 1}: the last one needed a retreat.` : ''}`,
+            notes.length ? `The Bard's handoff from the last short rest:\n${notes.join('\n')}` : 'This is the first room: no handoff yet.',
+            `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
+          ].join('\n\n')
+          await log($, 'Fighter', 'turn', `a fresh Fighter enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
+          const withRoom = { ...e, prompt: `${e.prompt}\n\n${brief}` }
+          await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
+          const lead0 = ENCHANTMENT_BRIEF[cls]
+          if (lead0 !== undefined && (cur.enchantments ?? []).length > 0) {
+            await log($, 'Fighter', 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
+            return next({ ...withRoom, prompt: `${withRoom.prompt}\n\n${enchantmentBrief(cur, lead0)}` })
+          }
+          return next(withRoom)
+        }
         if (cur && cur.stage === 'crawl' && !(cur.readiness?.ready ?? false)) {
           await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')
           return {
@@ -2654,6 +2740,13 @@ export const register: Register = (on, options) => {
       await update($, campaign, c => (c ? { ...c, hermitQuestions: questions } : c))
       await log($, 'Hermit', 'turn', `asks: ${questions.map(q => `“${q}”`).join(' ')}`)
     } else if (e.subagentType.startsWith(`${PLUGIN}:`)) {
+      if (classKey(e.subagentType) === 'fighter') {
+        const back = /room:?\s*([A-Za-z0-9_-]+)/i.exec(e.text.slice(0, 200))?.[1] ?? ''
+        const c0 = await read($, campaign)
+        if (c0 && c0.crawl && back && c0.crawl.started.some(x => x.id === back) && !c0.crawl.finished.includes(back)) {
+          await update($, campaign, c => (c && c.crawl ? { ...c, crawl: { ...c.crawl, finished: [...c.crawl.finished, back] } } : c))
+        }
+      }
       const first = cut(e.text.replace(/\s+/g, ' ').trim(), 220)
       const verb = e.status === 'completed' ? 'reports' : e.status === 'failed' ? 'falls' : 'is stopped'
       await log($, titleCase(classKey(e.subagentType)), 'turn', `${verb}: ${first}${e.text.length > 220 ? '…' : ''}`)
@@ -3317,6 +3410,17 @@ export const register: Register = (on, options) => {
             {(c.readings ?? []).length > 0 && (
               <Text dimColor>
                 {'  '}🔮 {c.readings[0]?.seer} · {clarityOf(prog.calibration ?? []).label}, {clarityOf(prog.calibration ?? []).read} rooms scored
+              </Text>
+            )}
+            {c.stage === 'crawl' && c.crawl && c.crawl.started.length > 0 && (
+              <Text wrap="truncate-end">
+                <Text color="claude">  ⚔ </Text>
+                {(() => {
+                  const last = c.crawl.started.at(-1)
+                  const at = c.rooms.findIndex(r => r.id === last?.id)
+                  return `Room ${at + 1} of ${c.rooms.length} · fresh Fighter ${c.crawl.started.length}`
+                })()}
+                <Text dimColor> · 🔥 {c.crawl.rested.length} short rest{c.crawl.rested.length === 1 ? '' : 's'}</Text>
               </Text>
             )}
             {c.rooms.map(room => {

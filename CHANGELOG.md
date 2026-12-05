@@ -2,6 +2,16 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.5.0 (2026-12-05)
+
+**New**
+- **A fresh Fighter for every room, with a short rest between.** The crawl used to send one Fighter with every room, so a long dungeon was one agent whose context kept filling. Now each Fighter takes one room, named on a `Room:` line in its brief, then reports and stops. Before the next room the party rests: the Bard writes the handoff, the DM records it with the new `short_rest` tool and checks in with you, and the next fresh Fighter gets the handoff in its brief on its own. The plugin holds a brief that names no single room, and holds the next Fighter until the party has rested after every room one came back from. Rooms that don't depend on each other can still go in side by side. The table shows the room underway and the count of fresh Fighters and rests, and the dungeon map shows each room's Fighters and handoff.
+- **The Bard's briefing** (`/dungeons:briefing`): before a campaign and before a crawl, what you're getting into, in a fixed shape with the real numbers from the table.
+- **The council** (`/dungeons:council`): question any class before you go in, and each answers in its own voice from the real plan, without building anything.
+
+**Fixed**
+- The Bard's sheet listed Answer the Court twice.
+
 ## 0.4.6 (2026-12-04)
 
 **Changed**

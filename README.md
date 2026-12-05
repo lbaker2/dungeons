@@ -208,6 +208,14 @@ The Oracle lives apart from the party and speaks in a sentence or two. Each ques
 
 The Hermit (level 2 and up) is the Socratic method with a long beard: it answers only with questions, three at most, and never hints at what it thinks. The DM visits it in the tavern to draw out hidden assumptions, and before the crawl for **the Hermit's trial**, where you explain the chosen path in your own words. Whatever you can't answer cleanly becomes a fog tile, and rooms resting on it roll with disadvantage until it's scouted. Its latest questions show on the table.
 
+## The briefing and the council
+
+Before a campaign, and before each quest's crawl, the Bard tells you what you're getting into: the objective, what winning looks like, the road or the rooms with their odds, where it's hardest, what binds the party, and what you'll be asked to decide. Then the council: ask any class how it will tackle something, or what worries it ("Fighter, how will you handle the webhook room?"), and it answers in its own voice from the real plan, building nothing.
+
+## A fresh Fighter for every room
+
+The crawl sends one Fighter into one room. When it has built, tested and committed, it reports and stops, and the party takes a **short rest**: the Bard writes a few lines of handoff (what was built, the commit, what surprised, what the next room needs), the DM records it with `short_rest` and checks in with you, and a fresh Fighter takes the next room with that handoff in its brief. No Fighter carries the whole dungeon in its head. The plugin holds a Fighter whose brief names no single room, and holds the next one until the party has rested. The table shows which room is underway and how many fresh Fighters have gone in; the dungeon map shows each room's handoff.
+
 ## The Court
 
 When people review the PR the party opened, the quest goes to the Court. The DM sorts each review comment like the boss's loot (blocker, should-fix, nit, question, or disagree, which goes to you), the Fighter fixes with one commit per comment, and the Bard drafts one short reply per thread from the fix and the ledger: what changed and the commit, why it didn't change, or the answer. You approve every reply before it's posted under your name. The Court musters with the quest's own buffs and enchantments, held in the armory from town until the PR merges, so the fix rounds roll with the loadout that built the work.

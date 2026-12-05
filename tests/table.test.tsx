@@ -443,7 +443,7 @@ test('the Fighter takes the ready check before the crawl, and holds at the door 
 
   const waved = await $.tool.call({ tool: 'mcp__dungeons__ready_check', override: 'Spike on RLS first; we accept the risk on r2.' } as never)
   expect(String(waved.result)).toMatch(/waved the party through/)
-  const goes = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
+  const goes = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'Room: r1' })
   expect(goes.deny).toBeUndefined()
 })
 
@@ -486,8 +486,8 @@ test("the player's enchantments ride the Fighter's blade into the ready check an
   expect(String(again.result)).toMatch(/r2 Invite email: .* ✦ e1, e2, e3/)
 
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r2', prompt: 'Build the invite email.' })
-  expect(brief).toMatch(/Build the invite email\.\n\n## Enchantments on the blade/)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r2', prompt: 'Room: r2\nBuild the invite email.' })
+  expect(brief).toMatch(/Build the invite email\.\n\nYour room, and only this room: r2 \(2 of 2\)[\s\S]*\n\n## Enchantments on the blade/)
   expect(brief).toMatch(/- e1 \(Invite email\): Reuse the mailer/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -975,4 +975,50 @@ test('the map page gets the quest\'s rooms, with every estimate and how each wen
     ['r2', 55, null, true],
   ])
   expect(files['/repo/.dungeons/map.html']).toMatch(/openDungeon/)
+})
+
+test('a fresh Fighter per room, and the party rests between rooms with the Bard\'s handoff', async ($, on) => {
+  let brief = ''
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    brief = e.prompt
+    return { result: {} }
+  })
+  on('agent.report', (_, e) => ({ text: e.text }))
+  engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Invite endpoint', dc: 8 }, { id: 'r2', name: 'Invite email', dc: 8 }, { id: 'r3', name: 'Accept page', dc: 8 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }, { id: 'r2', confidence: 75 }, { id: 'r3', confidence: 75 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  const send = (prompt: string) => $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Crawl', prompt })
+
+  // The whole dungeon in one brief is held at the door.
+  expect((await send('Build r1, r2 and r3.')).deny).toMatch(/One room per Fighter/)
+
+  // One room goes in, with its own brief.
+  expect((await send('Room: r1\nBuild the invite endpoint.')).deny).toBeUndefined()
+  expect(brief).toMatch(/Your room, and only this room: r1 \(1 of 3\), "Invite endpoint"/)
+  expect(brief).toMatch(/This is the first room: no handoff yet/)
+
+  // Back from r1: the next Fighter waits for a short rest.
+  await $.agent.report({ agentId: 'f1', subagentType: 'dungeons:fighter', provider: { kind: 'engine' }, status: 'completed', text: 'Room: r1 cleared. Endpoint built, commit abc123.' } as never)
+  expect((await send('Room: r2')).deny).toMatch(/Take a short rest first[\s\S]*r1/)
+
+  const rest = String((await $.tool.call({ tool: 'mcp__dungeons__short_rest', room: 'r1', handoff: 'Endpoint at POST /invites, commit abc123. Tokens expire in 7 days; the email room must link /accept?token=.' } as never)).result)
+  expect(rest).toMatch(/The party rests after r1/)
+  expect(rest).toMatch(/send a fresh Fighter into r2/)
+
+  expect((await send('Room: r2')).deny).toBeUndefined()
+  expect(brief).toMatch(/r2 \(2 of 3\)/)
+  expect(brief).toMatch(/After r1: Endpoint at POST \/invites, commit abc123/)
+
+  // Rooms side by side can go in together, before either is back.
+  expect((await send('Room: r3')).deny).toBeUndefined()
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Room 3 of 3 · fresh Fighter 3/ })).toBeTruthy()
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /short rest after room 1, Invite endpoint/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /a fresh Fighter enters room 2 of 3/ })).toBeTruthy()
+  await ui.unmount()
 })

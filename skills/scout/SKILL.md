@@ -42,3 +42,5 @@ An enchantment is the player's own knowledge put on the Fighter's blade for this
 - Enchantments last until the quest is won. A defeat keeps them for the next attempt; the retro may lift one.
 
 **Leave when** a path is chosen, the spec is written, and the ready check has passed. Then crawl (dungeons:crawl).
+
+When the ready check passes, the Bard briefs the player on the crawl ahead (dungeons:briefing) and opens the council (dungeons:council) before the first Fighter goes in.

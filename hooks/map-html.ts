@@ -37,6 +37,9 @@ export type DungeonRoom = {
   // cleared on the first attempt, or needed a retreat; null until played.
   result: 'cleared' | 'retreat' | null
   enchanted: boolean
+  // Fighters sent into it (each one fresh), and the Bard's handoff from the rest after it.
+  fighters?: number
+  handoff?: string | null
 }
 
 const jsonForScript = (v: unknown): string =>
@@ -743,6 +746,8 @@ const TEMPLATE = String.raw`<!doctype html>
         h += '<div class="label">The odds, DC ' + r.dc + '</div>' + bar('The Wizard', r.odds) + bar('The Fighter’s confidence', r.fighter === null ? null : r.fighter / 100) + bar('The crystal ball', r.ball === null ? null : r.ball / 100);
       if (r.verdict) h += '<div class="label" style="margin-top:12px">Ready check</div><div class="text">' + (r.verdict === 'ready' ? 'Ready.' : r.verdict === 'needs-buff' ? '<span style="color:#d9b45a">⚠ Needs a buff the party isn’t carrying.</span>' : '<span style="color:#e07a6a">⚠ Re-plan: the Fighter and the Wizard are too far apart.</span>') + '</div>';
       if (r.enchanted) h += '<div class="text" style="color:var(--gold);margin-top:8px">✦ Your enchantments bind this room.</div>';
+      if (r.fighters) h += '<div class="label" style="margin-top:12px">Fighters sent</div><div class="text">' + r.fighters + ' fresh Fighter' + (r.fighters > 1 ? 's, one per attempt' : '') + '.</div>';
+      if (r.handoff) h += '<div class="label" style="margin-top:12px">🔥 The short rest after it</div><div class="text">' + esc(r.handoff) + '</div>';
     } else if (cl.kind === 'wards') {
       h += '<div class="text">The Paladin’s saving throws, one per review lens, after the last room is built.</div><div class="state" style="margin-top:8px">' + (here > k ? '<span style="color:#7fb08a">The saves held</span>' : here === k ? '<span style="color:var(--gold)">Rolling now</span>' : 'Ahead') + '</div>';
     } else if (cl.kind === 'boss') {

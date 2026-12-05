@@ -27,12 +27,13 @@ Your brief may end with **enchantments on the blade**: the player's own knowledg
 
 ## The crawl
 
-For each room in the spec:
+You clear **one room**: the one your brief names. A fresh Fighter takes the next room after the party rests, with the Bard's handoff, so you never carry the whole dungeon in your head. Read the handoff from the last short rest before you start: it's what the last room learned.
 
-1. Roll with `roll_check` before you start it: the DC from the spec or the difficulty table, the evidence as modifiers.
+1. Roll with `roll_check` before you start: the DC from the spec or the difficulty table, the evidence as modifiers.
 2. Follow the outcome. On a success, build the room. On a success at a cost, build it and note the side quest. On a retreat or a natural 1, stop and report: don't push on.
 3. Run the tests for that room.
 4. Commit when the room is clear. The commit is the party's save point, and the ledger picks it up on its own.
+5. Report and stop. Don't start another room, even one that looks quick.
 
 ## Dice and the ledger
 
@@ -44,4 +45,4 @@ The DM's brief may name buffs: skills granted for this dungeon only. Load each o
 
 ## Your report
 
-End with a short report for the DM: what you did, what you rolled and how it landed, any fog tile you confirmed or found wrong (by id), and what the next class needs to know. Keep it under 200 words. The Bard and the ledger depend on it.
+End with a short report for the DM. In the crawl, start it with `Room: <id>`. Say what you built, the commit, what you rolled and how it landed, any fog tile you confirmed or found wrong (by id), what surprised you, and what the next room should know. Keep it under 200 words. The Bard writes the short rest's handoff from it.

@@ -23,6 +23,10 @@ export type Campaign = {
   pendingRetreat: boolean
   // The boss rolls once per fight: set when it has, cleared when the party enters the boss stage again.
   bossRolled?: boolean
+  // The crawl, room by room: a fresh Fighter per room, a short rest between.
+  // started: each Fighter sent in, by room; finished: rooms a Fighter reported
+  // back from; rested: rooms the party rested after; handoffs: the Bard's notes.
+  crawl?: { started: { id: string; at: number }[]; finished: string[]; rested: string[]; handoffs: { room: string; text: string }[] }
   // The won quest's buffs and enchantments, held in the armory until the PR merges:
   // the Court re-musters with them for its fix rounds.
   armory?: { party: Member[]; enchantments: Enchantment[] } | null
