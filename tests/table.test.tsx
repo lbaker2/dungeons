@@ -951,3 +951,28 @@ test('the Court re-musters with the won quest\'s buffs and enchantments, until t
   expect(await ui.find({ type: 'Text', text: /the Court rises/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('the map page gets the quest\'s rooms, with every estimate and how each went, for the dungeon map', async ($, on) => {
+  engine(on)
+  const files: Record<string, string> = {}
+  on('fs.write', (_, e) => {
+    const w = e as { path: string; data?: string; content?: string; text?: string }
+    files[w.path] = String(w.data ?? w.content ?? w.text ?? '')
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__map_update', campaign: 'Billing', arcs: [{ id: 'a1', name: 'Money moves', status: 'current', milestones: [{ id: 'm1', name: 'First paid invoice' }] }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Hosted checkout', questDc: 10, milestone: 'm1', stage: 'crawl', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Checkout session', dc: 8 }, { id: 'r2', name: 'Webhook signature', dc: 12 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }, { id: 'r2', confidence: 55 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__enchant', text: 'No new dependencies', rooms: ['r2'] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r1', cleared: true }] } as never)
+
+  const data = JSON.parse(files['/repo/.dungeons/map.json'] ?? 'null') as { quest: { milestone: string; rooms: { id: string; fighter: number | null; result: string | null; enchanted: boolean; odds: number }[] } }
+  expect(data.quest.milestone).toBe('m1')
+  expect(data.quest.rooms.map(r => [r.id, r.fighter, r.result, r.enchanted])).toEqual([
+    ['r1', 80, 'cleared', false],
+    ['r2', 55, null, true],
+  ])
+  expect(files['/repo/.dungeons/map.html']).toMatch(/openDungeon/)
+})

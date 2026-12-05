@@ -15,7 +15,7 @@ Sharing needs Claude's artifact tools: `Artifact` to publish, and `ArtifactData`
 
 ## Before the first share
 
-Tell the player, in two lines, what the page will show: Linear project and milestone names, quest titles, the villains they've named, odds, and the party's level. Quest retros and loadouts are left out. Ask whether that's fine to share, and with whom. Don't publish until they say yes.
+Tell the player, in two lines, what the page will show: Linear project and milestone names, quest titles, the villains they've named, odds, the party's level, and the rooms of the quest underway with their estimates. Quest retros and loadouts are left out. Ask whether that's fine to share, and with whom. Don't publish until they say yes.
 
 ## Publish (first time)
 

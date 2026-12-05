@@ -6,6 +6,7 @@ Claude Code updates an installed plugin only when this version changes, so every
 
 **New**
 - **Local maps.** Click a keep on the illustrated map to enter its hold: a top-down map of its land with each milestone as a place on the trail through it, drawn cleared, current or ahead, with its odds, ⚠ when it's above the party's level, keys, mini bosses standing or beaten, and a flag where a quest is underway. Click a place to open its roads and foes in the panel, step on to the neighbouring holds, or press Esc for the world map. The view survives the map's refreshes, and on a phone the hold is drawn tall and scrolls.
+- **Dungeon maps.** Click into the place where a quest is underway and its planned rooms are chambers along a corridor: each with its DC, the Wizard's odds, the Fighter's confidence and the crystal ball's reading, lit when cleared on the first attempt or marked for a retreat, with the ready check's verdict and enchantments; then the Hall of Wards and the boss's chamber, the party's marker where it stands, and any mini boss still standing there. A place no quest has reached yet shows its rated roads to a sealed door. Esc steps up a level.
 
 ## 0.4.4 (2026-12-04)
 

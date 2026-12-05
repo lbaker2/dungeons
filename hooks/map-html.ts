@@ -6,7 +6,15 @@ import type { CampaignMap, QuestRecord } from '../types'
 
 export type MapPageData = {
   map: CampaignMap
-  quest: { name: string; dc: number; milestone: string; stage: string } | null
+  quest: {
+    name: string
+    dc: number
+    milestone: string
+    stage: string
+    // The dungeon map: the planned rooms in order, each with every estimate made of it and how it went.
+    rooms?: DungeonRoom[]
+    retreats?: number
+  } | null
   history: QuestRecord[]
   level: { level: number; title: string; maxDc: number }
   // The ladder, to say which level a road too hard for the party needs.
@@ -15,6 +23,20 @@ export type MapPageData = {
   // The keyring and the mini bosses, by milestone id.
   keys: { id: string; name: string; finding: string; opens: string[]; bonus: number }[]
   bosses: { id: string; milestone: string; name: string; lore: string; status: 'alive' | 'defeated'; note: string }[]
+}
+
+export type DungeonRoom = {
+  id: string
+  name: string
+  dc: number
+  odds: number
+  // The Fighter's confidence and the ready check's verdict, the crystal ball's chance, in whole percent: null until given.
+  fighter: number | null
+  verdict: 'ready' | 'needs-buff' | 'replan' | null
+  ball: number | null
+  // cleared on the first attempt, or needed a retreat; null until played.
+  result: 'cleared' | 'retreat' | null
+  enchanted: boolean
 }
 
 const jsonForScript = (v: unknown): string =>
@@ -193,6 +215,7 @@ const TEMPLATE = String.raw`<!doctype html>
   #local[hidden] { display: none; }
   #localbar { display: flex; align-items: center; gap: 16px; padding: 18px 28px 6px; }
   #localbar .where { min-width: 0; }
+  #back { flex-shrink: 0; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #localbar .kick { font-size: 12px; letter-spacing: .3em; color: var(--dim); text-transform: uppercase; }
   #localbar h2 { margin: 2px 0 0; font: 700 22px var(--title); letter-spacing: .14em; text-transform: uppercase; text-shadow: 0 2px 8px #000; }
   #localbar .real { font-size: 14px; color: var(--mist); letter-spacing: .05em; }
@@ -206,7 +229,12 @@ const TEMPLATE = String.raw`<!doctype html>
   #localmap .site:focus { outline: none; }
   #localmap .site:focus .halo, #localmap .site:hover .halo { opacity: .55; }
   #localmap .site.sel .halo { opacity: .9; }
-  #localmap .edge { cursor: pointer; }
+  #localmap .chamber text { paint-order: stroke; stroke: #1b1f24; stroke-width: 4px; stroke-linejoin: round; }
+  #localmap .bob { animation: bobsvg 1.6s ease-in-out infinite; }
+  @keyframes bobsvg { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+  @keyframes march { to { stroke-dashoffset: -28; } }
+  #localmap .pulseline { animation: march 1.4s linear infinite; }
+  #localnav[hidden] { display: none; }
   #localmap .edge:hover text { fill: #fff; }
   @keyframes pulse { 0% { r: 20; opacity: .7; } 100% { r: 40; opacity: 0; } }
   #localmap .pulse { animation: pulse 2s ease-out infinite; }
@@ -220,7 +248,7 @@ const TEMPLATE = String.raw`<!doctype html>
     #localmap svg { height: auto; }
     #localnav { padding: 0 10px 8px; }
   }
-  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .cloud, .marker, .foe.alive, #localmap .pulse, #localmap .bob, #localmap .pulseline { animation: none; } }
 </style>
 </head>
 <body>
@@ -234,7 +262,7 @@ const TEMPLATE = String.raw`<!doctype html>
 <div id="waiting">Unrolling the map…</div>
 <button id="home" type="button">◉ Where we are</button>
 <section id="local" hidden aria-label="Local map"><div id="localbar"><button id="back" type="button">← World map</button><div class="where" id="localwhere"></div></div><div id="localmap"></div><nav id="localnav" aria-label="Neighbouring holds"></nav></section>
-<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a hold to enter it</span><span><span class="key">Esc</span>back out</span><span id="lvl"></span><span id="upd"></span></footer>
+<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a hold to enter it</span><span><span class="key">Esc</span>up a level</span><span id="lvl"></span><span id="upd"></span></footer>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 (function () {
@@ -485,12 +513,16 @@ const TEMPLATE = String.raw`<!doctype html>
     }
     return lines;
   }
+  var backBtn = document.getElementById('back'), dungeonAt = '';
   function closeLocal() {
-    localAt = -1; localEl.hidden = true; document.body.classList.remove('local-open'); store.set('dnd-map-local', '');
+    localAt = -1; dungeonAt = ''; localEl.hidden = true; document.body.classList.remove('local-open'); store.set('dnd-map-local', ''); store.set('dnd-map-dungeon', '');
   }
+  // Up one level: from a dungeon to its hold, from a hold to the world.
+  function stepOut() { if (dungeonAt && localAt >= 0) { var at = localAt, was = dungeonAt; openLocal(at, was); } else closeLocal(); }
   function openLocal(i, focusMs) {
     var hd = holds[i]; if (!hd || hd.fog) { closeLocal(); return; }
-    localAt = i; localEl.hidden = false; document.body.classList.add('local-open'); store.set('dnd-map-local', String(i));
+    localAt = i; dungeonAt = ''; localEl.hidden = false; document.body.classList.add('local-open'); store.set('dnd-map-local', String(i)); store.set('dnd-map-dungeon', '');
+    backBtn.textContent = '← World map'; localNav.hidden = false;
     var a = hd.arc, ms = a.milestones;
     localWhere.innerHTML = '<div class="kick">Chapter ' + (hd.ai + 1) + ' · local map</div><h2>' + esc(a.lore || a.name) + '</h2>' +
       (a.lore ? '<div class="real">' + esc(a.name) + '</div>' : '') + (a.villain ? '<div class="vil">☠ ' + esc(a.villainLore || a.villain) + '</div>' : '');
@@ -589,22 +621,166 @@ const TEMPLATE = String.raw`<!doctype html>
       else if (beaten) marks.push(['☠ beaten', '#7fb08a']);
       var mk = el('text', { y: ty + 22, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '16', 'font-weight': '600', 'letter-spacing': '1' }, g);
       marks.forEach(function (mm, mi) { var sp = el('tspan', { fill: mm[1] }, mk); sp.textContent = (mi ? '  ·  ' : '') + mm[0]; });
+      var enter = enterable(m);
+      if (enter) { var hint = el('text', { y: ty + 44, 'text-anchor': 'middle', fill: '#e8c46a', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14', 'letter-spacing': '2' }, g); hint.textContent = (enter === 'quest' ? 'ENTER THE DUNGEON ▸' : 'SCOUT THE APPROACHES ▸'); ty += 22; }
       // One generous target for the whole place: icon, names and marks.
       var hit = el('rect', { x: -120, y: -50, width: 240, height: ty + 82, fill: 'transparent' }, g); g.insertBefore(hit, g.firstChild);
-      var pick = function () { localMap.querySelectorAll('.site').forEach(function (x) { x.classList.toggle('sel', x === g); }); store.set('dnd-map-ms-' + a.id, m.id); select(i, m.id); };
+      var pick = function () { localMap.querySelectorAll('.site').forEach(function (x) { x.classList.toggle('sel', x === g); }); store.set('dnd-map-ms-' + a.id, m.id); select(i, m.id); if (enter) openDungeon(i, m.id); };
       g.addEventListener('click', pick); g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); } });
     });
     // On a phone, scroll to the place that matters: the one picked, or where the party stands.
     if (narrow) { var want = localMap.querySelector('.site.sel') || (hd.next ? localMap.querySelector('.site[data-ms="' + hd.next.id.replace(/"/g, '') + '"]') : null); if (want) want.scrollIntoView({ block: 'center' }); }
     if (!ms.length) { var nt = el('text', { x: cx, y: cy, 'text-anchor': 'middle', fill: '#8a949c', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '20' }, sv); nt.textContent = 'No milestones charted in this hold yet.'; }
   }
-  document.getElementById('back').onclick = closeLocal;
+  // --- The dungeon map: inside one place. For the quest underway, its planned
+  // rooms as chambers in order, lit as they're cleared, then the Hall of Wards
+  // and the boss. Anywhere else not yet reached, the roads to its sealed door.
+  function enterable(m) {
+    if (m.status === 'reached') return '';
+    if (D.quest && D.quest.milestone === m.id && D.quest.rooms && D.quest.rooms.length) return 'quest';
+    return (m.routes || []).length ? 'roads' : '';
+  }
+  function openDungeon(i, msId) {
+    var hd = holds[i]; if (!hd) return;
+    var m = hd.arc.milestones.find(function (x) { return x.id === msId; }); if (!m) return;
+    var kind = enterable(m); if (!kind) return;
+    dungeonAt = m.id; store.set('dnd-map-dungeon', m.id);
+    backBtn.textContent = '← ' + (hd.arc.lore || hd.arc.name); localNav.hidden = true;
+    var Q = kind === 'quest' ? D.quest : null;
+    localWhere.innerHTML = '<div class="kick">Chapter ' + (hd.ai + 1) + ' · ' + (Q ? 'the dungeon' : 'the approaches') + '</div><h2>' + esc(m.lore || m.name) + '</h2>' +
+      (m.lore ? '<div class="real">' + esc(m.name) + '</div>' : '') + (Q ? '<div class="real">Quest: ' + esc(Q.name) + (Q.dc ? ' · DC ' + Q.dc : '') + (Q.retreats ? ' · ' + Q.retreats + ' retreat' + (Q.retreats > 1 ? 's' : '') : '') + '</div>' : '') +
+      bossesAt(m.id).filter(function (x) { return x.status === 'alive'; }).map(function (x) { return '<div class="vil">☠ ' + esc(x.lore || x.name) + ' still stands here</div>'; }).join('');
+    var narrow = window.innerWidth <= 820;
+    var cells = [];
+    if (Q) {
+      Q.rooms.forEach(function (r) { cells.push({ kind: 'room', r: r, name: r.name }); });
+      cells.push({ kind: 'wards', name: 'The Hall of Wards' });
+      cells.push({ kind: 'boss', name: 'The Boss' });
+    } else {
+      (m.routes || []).forEach(function (r) { cells.push({ kind: 'road', r: r, name: r.name }); });
+    }
+    // Where the party stands: before the first room, in the room being built, at the wards, at the boss, or out.
+    var here = -1;
+    if (Q) {
+      var st = Q.stage, firstOpen = Q.rooms.findIndex(function (r) { return !r.result; });
+      if (st === 'crawl') here = firstOpen < 0 ? Q.rooms.length - 1 : firstOpen;
+      else if (st === 'saves') here = Q.rooms.length;
+      else if (st === 'boss') here = Q.rooms.length + 1;
+      else if (st === 'town' || st === 'court') here = Q.rooms.length + 2;
+    }
+    var total = cells.length;
+    var cols = narrow ? 1 : Math.min(Q ? 3 : 4, total), rowsN = Math.ceil(total / cols);
+    var VW = narrow ? 560 : 1200, mx = narrow ? 50 : 70, top = narrow ? 120 : 130;
+    var cellW = (VW - 2 * mx) / cols, cellH = narrow ? 210 : 220, VH = top + rowsN * cellH + (Q ? 60 : 200);
+    var CW = Math.min(cellW - 46, narrow ? 420 : 310), CH = 138;
+    cells.forEach(function (cl, k) {
+      var r = Math.floor(k / cols), c = k % cols; if (Q && r % 2) c = cols - 1 - c;
+      cl.x = mx + cellW * (c + 0.5); cl.y = top + cellH * (r + 0.5);
+      cl.w = cl.kind === 'boss' ? Math.min(CW + 40, cellW - 20) : CW; cl.h = cl.kind === 'boss' ? CH + 24 : CH;
+    });
+    localMap.innerHTML = '';
+    var sv = el('svg', { viewBox: '0 0 ' + VW + ' ' + VH, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': (Q ? 'Dungeon map of ' : 'The approaches to ') + (m.lore || m.name) }, localMap);
+    var df = el('defs', {}, sv);
+    var pat = el('pattern', { id: 'tiles', width: 22, height: 22, patternUnits: 'userSpaceOnUse' }, df);
+    el('rect', { width: 22, height: 22, fill: '#353b42' }, pat);
+    el('path', { d: 'M22 0H0V22', fill: 'none', stroke: '#2a2f35', 'stroke-width': '1.5' }, pat);
+    var rock = el('pattern', { id: 'rock', width: 60, height: 60, patternUnits: 'userSpaceOnUse' }, df);
+    el('rect', { width: 60, height: 60, fill: '#14181c' }, rock);
+    el('path', { d: 'M0 30l12-8 14 6 10-10 24 6M10 60l8-14 18 4 12-12', fill: 'none', stroke: '#1d2228', 'stroke-width': '2' }, rock);
+    var torch = el('radialGradient', { id: 'torch' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#e8c46a', 'stop-opacity': '.28' }, torch); el('stop', { offset: '100%', 'stop-color': '#e8c46a', 'stop-opacity': '0' }, torch);
+    var blood = el('radialGradient', { id: 'bloodlight' }, df);
+    el('stop', { offset: '0%', 'stop-color': '#c0584a', 'stop-opacity': '.32' }, blood); el('stop', { offset: '100%', 'stop-color': '#c0584a', 'stop-opacity': '0' }, blood);
+    el('rect', { width: VW, height: VH, fill: 'url(#rock)' }, sv);
+    function corridor(pts) {
+      var d = 'M' + pts.map(function (p) { return p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' L');
+      el('path', { d: d, fill: 'none', stroke: '#07090b', 'stroke-width': '40', 'stroke-linejoin': 'round' }, sv);
+      el('path', { d: d, fill: 'none', stroke: 'url(#tiles)', 'stroke-width': '28', 'stroke-linejoin': 'round' }, sv);
+    }
+    // The way in, and the corridors between chambers.
+    var door = { x: Q ? (narrow ? cells[0].x : 16) : VW / 2, y: Q ? (narrow ? 40 : cells[0].y) : top - 60 };
+    if (Q) {
+      corridor([door, { x: cells[0].x, y: cells[0].y }]);
+      for (var k = 1; k < cells.length; k++) { var a0 = cells[k - 1], b0 = cells[k]; corridor(Math.abs(a0.y - b0.y) < 1 || Math.abs(a0.x - b0.x) < 1 ? [a0, b0] : [a0, { x: a0.x, y: b0.y }, b0]); }
+    } else {
+      var seal = { x: VW / 2, y: VH - 110 };
+      cells.forEach(function (cl) { corridor([door, { x: cl.x, y: door.y + 40 }, cl]); corridor([cl, { x: cl.x, y: seal.y - 40 }, seal]); });
+      el('rect', { x: seal.x - 170, y: seal.y - 40, width: 340, height: 80, fill: '#1f2429', stroke: '#07090b', 'stroke-width': '7' }, sv);
+      var sd = el('text', { x: seal.x, y: seal.y - 4, 'text-anchor': 'middle', fill: '#c9d2d8', 'font-family': 'Cinzel, Georgia, serif', 'font-weight': '700', 'font-size': '16', 'letter-spacing': '2' }, sv); sd.textContent = 'THE SEALED DOOR';
+      var sd2 = el('text', { x: seal.x, y: seal.y + 18, 'text-anchor': 'middle', fill: '#8a949c', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '14' }, sv); sd2.textContent = 'Its rooms are planned when a quest takes this road';
+    }
+    // The stair down.
+    var sg = el('g', { transform: 'translate(' + door.x + ' ' + door.y + ')' }, sv);
+    for (var s2 = 0; s2 < 4; s2++) el('rect', { x: -22 + s2 * 2, y: -22 + s2 * 11, width: 44 - s2 * 4, height: 9, fill: s2 % 2 ? '#4a5159' : '#5a626b' }, sg);
+    if (here === -1 && Q) el('path', { d: 'M-9 -48h18l-9 14z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5', class: 'bob' }, sg);
+    function pct(x) { return Math.round(x * 100) + '%'; }
+    cells.forEach(function (cl, k) {
+      var r = cl.r, result = r && r.result, isHere = Q && k === here;
+      var passed = Q && (result === 'cleared' || result === 'retreat' || k < here);
+      var g = el('g', { class: 'chamber', transform: 'translate(' + cl.x.toFixed(1) + ' ' + cl.y.toFixed(1) + ')' }, sv);
+      var tt = el('title', {}, g); tt.textContent = cl.name;
+      var w = cl.w, h = cl.h;
+      if (passed || isHere) el('ellipse', { rx: w * 0.8, ry: h * 0.9, fill: cl.kind === 'boss' ? 'url(#bloodlight)' : 'url(#torch)' }, g);
+      el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: 'url(#tiles)', stroke: '#07090b', 'stroke-width': '8' }, g);
+      el('rect', { x: -w / 2 + 4, y: -h / 2 + 4, width: w - 8, height: h - 8, fill: 'none', stroke: cl.kind === 'boss' ? '#7a2e26' : '#4d555e', 'stroke-width': '1.5' }, g);
+      if (Q && !passed && !isHere) el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: '#000', opacity: .45 }, g);
+      if (isHere) { el('rect', { x: -w / 2 - 7, y: -h / 2 - 7, width: w + 14, height: h + 14, fill: 'none', stroke: '#e8c46a', 'stroke-width': '2.5', 'stroke-dasharray': '8 6', class: 'pulseline' }, g); el('path', { d: 'M-10 ' + (-h / 2 - 34) + 'h20l-10 15z', fill: '#e8c46a', stroke: '#6a4f12', 'stroke-width': '1.5', class: 'bob' }, g); }
+      var lines = [];
+      if (cl.kind === 'room') {
+        var est = [['Wizard ' + pct(r.odds), oddsColor(r.odds)]];
+        if (r.fighter !== null) est.push(['Fighter ' + r.fighter + '%', oddsColor(r.fighter / 100)]);
+        if (r.ball !== null) est.push(['Ball ' + r.ball + '%', oddsColor(r.ball / 100)]);
+        lines.push([['Room ' + (k + 1) + ' · DC ' + r.dc, '#8a949c']]);
+        lines.push(est);
+        var status = [];
+        if (result === 'cleared') status.push(['✓ cleared first time', '#7fb08a']);
+        else if (result === 'retreat') status.push(['✕ needed a retreat', '#e07a6a']);
+        else if (r.verdict === 'replan') status.push(['⚠ re-plan', '#e07a6a']);
+        else if (r.verdict === 'needs-buff') status.push(['⚠ needs a buff', '#d9b45a']);
+        else if (r.verdict === 'ready') status.push(['ready', '#7fb08a']);
+        if (r.enchanted) status.push(['✦ enchanted', '#e8c46a']);
+        if (status.length) lines.push(status);
+      } else if (cl.kind === 'wards') {
+        lines.push([['The saving throws', '#8a949c']]);
+        lines.push([[here > k ? '✓ passed' : here === k ? 'the Paladin is rolling' : 'after the last room', here > k ? '#7fb08a' : '#a9b3ba']]);
+      } else if (cl.kind === 'boss') {
+        lines.push([['Adversarial review · DC ' + (Q.dc || '?'), '#a9b3ba']]);
+        lines.push([[here > k ? '✓ beaten' : here === k ? '☠ the fight is on' : '☠ waiting', here > k ? '#7fb08a' : '#e07a6a']]);
+      } else {
+        lines.push([[r.chosen ? '▸ the chosen road' : 'a road', r.chosen ? '#e8c46a' : '#8a949c']]);
+        lines.push([[typeof r.odds === 'number' ? pct(r.odds) + (typeof r.dc === 'number' ? ' · DC ' + r.dc : '') : 'sketched, not rated', typeof r.odds === 'number' ? oddsColor(r.odds) : '#8a949c']]);
+        if (r.boosts && r.boosts.length) lines.push([['Equip ' + r.boosts.map(function (b2) { return b2.skill; }).join(', '), '#e8c46a']]);
+      }
+      var fitted = [];
+      lines.forEach(function (parts) {
+        var len = parts.reduce(function (t4, pp, pi) { return t4 + pp[0].length + (pi ? 5 : 0); }, 0);
+        if (len * 7.4 > w - 18 && parts.length > 1) parts.forEach(function (pp) { fitted.push([pp]); }); else fitted.push(parts);
+      });
+      lines = fitted;
+      var nameLines = wrapWords(cl.kind === 'boss' ? '☠ ' + cl.name : cl.name, Math.max(14, Math.floor(w / 9.5)));
+      var needH = 34 + 19 * (nameLines.length - 1) + 21 * lines.length + 14;
+      if (needH > h) { var grow = needH - h; h = needH; g.querySelectorAll('rect').forEach(function (rc) { rc.setAttribute('height', String(Number(rc.getAttribute('height')) + grow)); rc.setAttribute('y', String(Number(rc.getAttribute('y')) - grow / 2)); }); }
+      var y0 = -h / 2 + 30 - (nameLines.length > 1 ? 4 : 0);
+      var nt = el('text', { y: y0, 'text-anchor': 'middle', fill: cl.kind === 'boss' ? '#f0b3a8' : '#e9e4d8', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-weight': '600', 'font-size': '18', 'letter-spacing': '.5' }, g);
+      nameLines.forEach(function (ln, li) { var sp = el('tspan', { x: 0, dy: li ? 19 : 0 }, nt); sp.textContent = ln; });
+      var ly = y0 + 19 * (nameLines.length - 1) + 26;
+      lines.forEach(function (parts) {
+        var tl = el('text', { y: ly, 'text-anchor': 'middle', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '15', 'letter-spacing': '.5' }, g);
+        parts.forEach(function (pp, pi) { var sp = el('tspan', { fill: pp[1] }, tl); sp.textContent = (pi ? '  ·  ' : '') + pp[0]; });
+        ly += 21;
+      });
+    });
+    if (Q && here === total) { var out = cells[total - 1]; var og = el('text', { x: out.x, y: out.y + out.h / 2 + 34, 'text-anchor': 'middle', fill: '#7fb08a', 'font-family': 'Barlow Condensed, Arial Narrow, sans-serif', 'font-size': '16', 'letter-spacing': '2' }, sv); og.textContent = 'THE PARTY HAS RETURNED TO TOWN'; }
+    if (narrow) { var cur = localMap.querySelector('.pulseline'); if (cur) cur.scrollIntoView({ block: 'center' }); }
+  }
+
+  backBtn.onclick = stepOut;
   var wasNarrow = window.innerWidth <= 820;
   window.addEventListener('resize', function () {
     var now = window.innerWidth <= 820; if (now === wasNarrow) return; wasNarrow = now;
-    if (localAt >= 0) { var hd = holds[localAt]; openLocal(localAt, hd ? store.get('dnd-map-ms-' + hd.arc.id) || undefined : undefined); }
+    if (localAt >= 0) { var hd = holds[localAt], dz = dungeonAt; openLocal(localAt, hd ? store.get('dnd-map-ms-' + hd.arc.id) || undefined : undefined); if (dz) openDungeon(localAt, dz); }
   });
-  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && localAt >= 0) closeLocal(); });
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && localAt >= 0) stepOut(); });
 
   // --- Camera: tilt, pan and zoom, kept across refreshes.
   var plane = document.getElementById('plane'), stage = document.getElementById('stage');
@@ -671,7 +847,7 @@ const TEMPLATE = String.raw`<!doctype html>
   var savedSel = store.get('dnd-map-sel'), sel = savedSel === null ? -1 : Number(savedSel);
   select(holds[sel] ? sel : frontier ? holds.indexOf(frontier) : 0);
   var savedLocal = store.get('dnd-map-local');
-  if (savedLocal) { var li = Number(savedLocal), hl0 = holds[li]; if (hl0) openLocal(li, store.get('dnd-map-ms-' + hl0.arc.id) || undefined); }
+  if (savedLocal) { var li = Number(savedLocal), hl0 = holds[li], savedDungeon = store.get('dnd-map-dungeon'); if (hl0) { openLocal(li, store.get('dnd-map-ms-' + hl0.arc.id) || undefined); if (savedDungeon) openDungeon(li, savedDungeon); } }
   requestAnimationFrame(frame);
   }
 

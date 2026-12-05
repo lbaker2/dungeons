@@ -37,7 +37,7 @@ import type {
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
-import { renderMapHtml, renderSharedMapPage } from './map-html'
+import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
   LEVELS,
@@ -498,7 +498,32 @@ async function writeMapFile($: EngineInterface): Promise<void> {
   }
   const data = {
     map: withBoosts,
-    quest: c && c.quest && !c.completed ? { name: c.quest, dc: c.questDc, milestone: c.milestone, stage: c.stage } : null,
+    quest:
+      c && c.quest && !c.completed
+        ? {
+            name: c.quest,
+            dc: c.questDc,
+            milestone: c.milestone,
+            stage: c.stage,
+            retreats: c.retreats,
+            rooms: c.rooms.map((r): DungeonRoom => {
+              const ready = c.readiness?.rooms.find(x => x.id === r.id)
+              const reading = c.readings.find(x => x.id === r.id)
+              const scored = c.resolved.includes(r.id) ? (prog.calibration ?? []).filter(k => k.quest === c.quest && k.room === r.name).at(-1) : undefined
+              return {
+                id: r.id,
+                name: r.name,
+                dc: r.dc,
+                odds: r.odds,
+                fighter: ready ? Math.round(ready.confidence * 100) : null,
+                verdict: ready ? ready.verdict : null,
+                ball: reading ? Math.round(reading.chance * 100) : null,
+                result: scored ? (scored.cleared ? 'cleared' : 'retreat') : null,
+                enchanted: c.enchantments.some(x => x.rooms.length === 0 || x.rooms.includes(r.id)),
+              }
+            }),
+          }
+        : null,
     history: prog.history.map(q => ({ ...q, loadout: [], retro: '' })),
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
