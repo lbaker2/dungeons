@@ -90,8 +90,8 @@ const TEMPLATE = String.raw`<!doctype html>
   #stage.dragging { cursor: grabbing; }
   #plane { position: absolute; left: 50%; top: 52%; width: 2400px; height: 1400px; margin: -700px 0 0 -1200px;
     transform-origin: 50% 50%; will-change: transform;
-    -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%);
-    mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); }
+    -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 74%, transparent 100%);
+    mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 74%, transparent 100%); }
   #plane svg { width: 100%; height: 100%; display: block; }
   #clouds, #overlay { position: fixed; inset: 0; pointer-events: none; }
   #waiting { position: fixed; inset: 0; display: grid; place-items: center; font: 600 15px var(--ui); letter-spacing: .25em;
@@ -271,7 +271,7 @@ const TEMPLATE = String.raw`<!doctype html>
 <div id="waiting">Unrolling the map…</div>
 <button id="home" type="button">◉ Where we are</button>
 <section id="local" hidden aria-label="Local map"><div id="localbar"><button id="back" type="button">← World map</button><div class="where" id="localwhere"></div></div><div id="localmap"></div><nav id="localnav" aria-label="Neighbouring holds"></nav></section>
-<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a hold to enter it</span><span><span class="key">Esc</span>up a level</span><span id="lvl"></span><span id="upd"></span></footer>
+<footer><span><span class="key">Drag</span>pan</span><span><span class="key">Scroll</span>zoom</span><span><span class="key">Click</span>a hold</span><span><span class="key">Esc</span>back</span><span id="lvl"></span><span id="upd"></span></footer>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 (function () {
@@ -337,10 +337,10 @@ const TEMPLATE = String.raw`<!doctype html>
   var n = Math.max(holds.length + lairSlot, 1);
   var cols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(n * 1.6)))), rows = Math.ceil(n / cols);
   var CW = 640, CH = 540;
-  W = Math.max(2400, cols * CW + 600); H = Math.max(1400, rows * CH + 560);
+  W = Math.max(2600, cols * CW + 1000); H = Math.max(1700, rows * CH + 1100);
   var planeEl = document.getElementById('plane');
   planeEl.style.width = W + 'px'; planeEl.style.height = H + 'px'; planeEl.style.marginLeft = (-W / 2) + 'px'; planeEl.style.marginTop = (-H / 2) + 'px';
-  var ox = (W - cols * CW) / 2, oy = (H - rows * CH) / 2;
+  var ox = (W - cols * CW) / 2, oy = H - rows * CH - 360;
   // The road snakes: left to right, then back, row by row.
   function slot(i) { var r = Math.floor(i / cols), c = i % cols; if (r % 2) c = cols - 1 - c; return { x: ox + CW / 2 + c * CW + (rnd() - 0.5) * 140, y: oy + CH / 2 + r * CH + (rnd() - 0.5) * 100 }; }
   holds.forEach(function (h, i) { var p = slot(i); h.x = p.x; h.y = p.y; });
@@ -349,44 +349,66 @@ const TEMPLATE = String.raw`<!doctype html>
   // --- The land.
   var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, 'aria-hidden': 'true' }, document.getElementById('plane'));
   var defs = el('defs', {}, svg);
-  var g1 = el('radialGradient', { id: 'ground', cx: '50%', cy: '45%', r: '75%' }, defs);
-  el('stop', { offset: '0%', 'stop-color': '#4a5560' }, g1); el('stop', { offset: '60%', 'stop-color': '#2e373f' }, g1); el('stop', { offset: '100%', 'stop-color': '#151a1f' }, g1);
   var f = el('filter', { id: 'grain', x: '0', y: '0', width: '100%', height: '100%' }, defs);
   el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.9', numOctaves: '2', seed: '7' }, f);
-  el('feColorMatrix', { type: 'matrix', values: '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .07 0' }, f);
-  var soft = el('filter', { id: 'soft' }, defs); el('feGaussianBlur', { stdDeviation: '10' }, soft);
-  el('rect', { width: W, height: H, fill: 'url(#ground)' }, svg);
-  for (var v = 0; v < 30; v++) el('ellipse', { cx: rnd() * W, cy: rnd() * H, rx: 140 + rnd() * 260, ry: 80 + rnd() * 160, fill: rnd() > 0.5 ? '#56616b' : '#262e35', opacity: 0.35, filter: 'url(#soft)' }, svg);
-  // Each hold's own ground, tinted by how far the party has come.
+  el('feColorMatrix', { type: 'matrix', values: '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .05 0' }, f);
+  var soft = el('filter', { id: 'soft', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs); el('feGaussianBlur', { stdDeviation: '22' }, soft);
+  // The world in shaded relief, like each hold's local map: a height field of
+  // fractal noise lit from the north-west, with snow on the highest ground.
+  var wr = el('filter', { id: 'wrelief', x: '0', y: '0', width: '100%', height: '100%', 'color-interpolation-filters': 'sRGB' }, defs);
+  el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.0011', numOctaves: '6', seed: String(1 + (seed % 997)), result: 'noise' }, wr);
+  el('feColorMatrix', { in: 'noise', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.8 0 0 0 -0.4', result: 'raw' }, wr);
+  var tf = el('feComponentTransfer', { in: 'raw', result: 'shaped' }, wr); el('feFuncA', { type: 'table', tableValues: '0 0.01 0.03 0.07 0.15 0.32 0.6 0.85 1' }, tf);
+  el('feGaussianBlur', { in: 'shaped', stdDeviation: '2.5', result: 'height' }, wr);
+  var wl = el('feDiffuseLighting', { in: 'height', surfaceScale: '95', diffuseConstant: '1.1', 'lighting-color': '#e2e6ea', result: 'shade' }, wr);
+  el('feDistantLight', { azimuth: '225', elevation: '52' }, wl);
+  el('feComposite', { in: 'shade', in2: 'SourceGraphic', operator: 'arithmetic', k1: '1', k2: '0', k3: '0', k4: '0', result: 'land' }, wr);
+  var sc = el('feComponentTransfer', { in: 'height', result: 'peaks' }, wr); el('feFuncA', { type: 'table', tableValues: '0 0 0 0 0 0 0 .2 .85 1' }, sc);
+  el('feFlood', { 'flood-color': '#f5f7f9', result: 'white' }, wr);
+  el('feComposite', { in: 'white', in2: 'peaks', operator: 'in', result: 'snow0' }, wr);
+  el('feComposite', { in: 'snow0', in2: 'shade', operator: 'arithmetic', k1: '1.05', k2: '0', k3: '0', k4: '0', result: 'snow' }, wr);
+  var wm = el('feMerge', {}, wr); el('feMergeNode', { in: 'land' }, wm); el('feMergeNode', { in: 'snow' }, wm);
+  el('rect', { width: W, height: H, fill: '#929ba3', filter: 'url(#wrelief)' }, svg);
+  function blob(cx, cy, rx, ry, n) {
+    var pts = []; for (var b2 = 0; b2 < n; b2++) { var ang = (b2 / n) * Math.PI * 2, rr = 0.84 + rnd() * 0.22; pts.push([cx + Math.cos(ang) * rx * rr, cy + Math.sin(ang) * ry * rr]); }
+    var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    for (var q = 0; q < n; q++) { var p0 = pts[(q - 1 + n) % n], p1 = pts[q], p2 = pts[(q + 1) % n], p3 = pts[(q + 2) % n];
+      d += ' C' + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(1) + ' ' + (p1[1] + (p2[1] - p0[1]) / 6).toFixed(1) + ' ' + (p2[0] - (p3[0] - p1[0]) / 6).toFixed(1) + ' ' + (p2[1] - (p3[1] - p1[1]) / 6).toFixed(1) + ' ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1); }
+    return d + 'Z';
+  }
+  // A lake, and a river out of it to the edge of the world.
+  var lk = null, far = -1;
+  for (var lt = 0; lt < 40; lt++) {
+    var cand = { x: W * (0.1 + rnd() * 0.8), y: H * (0.1 + rnd() * 0.8) }, near = Infinity;
+    // Keeps stand upright on the tilted land, so water just beyond one hides behind it: count ground north of a hold as nearer.
+    holds.concat(lair ? [lair] : []).forEach(function (h) { var dx = h.x - cand.x, dy = (h.y - cand.y) * (cand.y < h.y ? 0.45 : 1.4); near = Math.min(near, Math.sqrt(dx * dx + dy * dy)); });
+    if (near > far) { far = near; lk = cand; }
+  }
+  var lakeD = blob(lk.x, lk.y, 170, 90, 9);
+  var edges = [{ x: -20, y: lk.y + (rnd() - 0.5) * 400, d: lk.x }, { x: W + 20, y: lk.y + (rnd() - 0.5) * 400, d: W - lk.x }, { x: lk.x + (rnd() - 0.5) * 500, y: -20, d: lk.y }, { x: lk.x + (rnd() - 0.5) * 500, y: H + 20, d: H - lk.y }];
+  var to = edges.sort(function (p1, p2) { return p1.d - p2.d; })[0], bendX = (lk.x + to.x) / 2 + (rnd() - 0.5) * 300, bendY = (lk.y + to.y) / 2 + (rnd() - 0.5) * 300;
+  var river = 'M' + lk.x + ' ' + lk.y + ' Q' + bendX + ' ' + bendY + ' ' + to.x + ' ' + to.y;
+  el('path', { d: river, fill: 'none', stroke: '#1c252c', 'stroke-width': '12', 'stroke-opacity': '.6', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: river, fill: 'none', stroke: '#4d6474', 'stroke-width': '7', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: river, fill: 'none', stroke: '#8fa6b4', 'stroke-width': '1.6', 'stroke-opacity': '.5', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: lakeD, fill: '#2f4352', stroke: '#18212a', 'stroke-width': '4' }, svg);
+  el('path', { d: lakeD, fill: 'none', stroke: '#8fa6b4', 'stroke-opacity': '.45', 'stroke-width': '1.6', transform: 'translate(0 -2)' }, svg);
+  // Each hold's land: paler, flatter ground with a dotted border, brighter where the party has been.
   holds.forEach(function (h) {
     if (h.fog) return;
-    var tint = h.state === 'reached' ? '#5f6e66' : h.state === 'frontier' ? '#6a7680' : '#4f5962';
-    el('ellipse', { cx: h.x, cy: h.y, rx: 270, ry: 170, fill: tint, opacity: 0.55, filter: 'url(#soft)' }, svg);
+    var bd = blob(h.x, h.y + 20, 290, 200, 11);
+    el('path', { d: bd, fill: h.state === 'reached' ? '#a9b8ad' : h.state === 'frontier' ? '#b4bdc4' : '#8d969e', opacity: h.state === 'reached' || h.state === 'frontier' ? .2 : .1, filter: 'url(#soft)' }, svg);
+    el('path', { d: bd, fill: 'none', stroke: '#efe9dc', 'stroke-opacity': h.state === 'frontier' ? '.6' : '.38', 'stroke-width': '2.6', 'stroke-dasharray': '2 11', 'stroke-linecap': 'round' }, svg);
   });
-  el('path', { d: 'M ' + (W * 0.12) + ' ' + (H * 0.1) + ' q 120 -60 260 -10 q 120 50 40 110 q -140 70 -270 10 q -90 -50 -30 -110 z', fill: '#30404c', stroke: '#6f8291', 'stroke-opacity': '.35', 'stroke-width': '2' }, svg);
-
-  var spots = holds.concat(lair ? [lair] : []);
-  function nearRoad(x, y, d) { for (var i = 0; i < spots.length; i++) { var dx = spots[i].x - x, dy = spots[i].y - y; if (dx * dx + dy * dy < d * d) return true; } return false; }
-  var peaks = [];
-  var peakCount = Math.round(W * H / 13000);
-  for (var p = 0; p < peakCount; p++) { var px = rnd() * W, py = rnd() * H; if (nearRoad(px, py, 230)) continue; var big = rnd() < 0.12; peaks.push({ x: px, y: py, w: big ? 110 + rnd() * 90 : 40 + rnd() * 70, h: big ? 90 + rnd() * 70 : 26 + rnd() * 50 }); }
-  peaks.sort(function (a, b) { return a.y - b.y; });
-  peaks.forEach(function (k) {
-    var lx = k.x - k.w / 2, rx = k.x + k.w / 2, tx = k.x + (rnd() - 0.5) * k.w * 0.3, ty = k.y - k.h;
-    el('path', { d: 'M' + lx + ' ' + k.y + ' L' + tx + ' ' + ty + ' L' + tx + ' ' + k.y + ' Z', fill: '#6b7680' }, svg);
-    el('path', { d: 'M' + tx + ' ' + ty + ' L' + rx + ' ' + k.y + ' L' + tx + ' ' + k.y + ' Z', fill: '#38424b' }, svg);
-    var sl = 0.34 + rnd() * 0.12, sx1 = tx + (lx - tx) * sl, sx2 = tx + (rx - tx) * sl, sy = ty + k.h * sl;
-    el('path', { d: 'M' + tx + ' ' + ty + ' L' + sx1 + ' ' + sy + ' L' + (tx - k.w * 0.04) + ' ' + (sy - 6) + ' L' + tx + ' ' + (sy + 4) + ' L' + (tx + k.w * 0.05) + ' ' + (sy - 5) + ' L' + sx2 + ' ' + sy + ' Z', fill: '#e8edf0', opacity: 0.92 }, svg);
-  });
-  for (var t = 0; t < holds.length * 110; t++) { var s0 = holds[Math.floor(rnd() * holds.length)]; if (!s0 || s0.fog) continue; var ang = rnd() * Math.PI * 2, rad = 110 + rnd() * 200, wx = s0.x + Math.cos(ang) * rad * 1.4, wy = s0.y + Math.sin(ang) * rad * 0.8; var th = 8 + rnd() * 10; el('path', { d: 'M' + wx + ' ' + (wy - th) + ' l ' + (th * 0.4) + ' ' + th + ' l ' + (-th * 0.8) + ' 0 z', fill: '#1f2b25', opacity: 0.9 }, svg); }
 
   // The road: travelled solid, ahead dashed, into the fog faint.
   function curve(pts) { if (!pts.length) return ''; var d = 'M' + pts[0].x + ' ' + pts[0].y; for (var i = 1; i < pts.length; i++) { var a = pts[i - 1], b = pts[i], my = (a.y + b.y) / 2; d += Math.abs(a.y - b.y) > CH * 0.5 ? ' C' + a.x + ' ' + my + ' ' + b.x + ' ' + my + ' ' + b.x + ' ' + b.y : ' C' + ((a.x + b.x) / 2) + ' ' + a.y + ' ' + ((a.x + b.x) / 2) + ' ' + b.y + ' ' + b.x + ' ' + b.y; } return d; }
   var fi = frontier ? holds.indexOf(frontier) : 0;
   var lastSeen = holds.reduce(function (m, s, i) { return s.fog ? m : i; }, 0);
   var walked = holds.slice(0, fi + 1), ahead = holds.slice(fi, lastSeen + 1), lost = holds.slice(lastSeen);
-  el('path', { d: curve(walked), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '5', 'stroke-opacity': '.75', 'stroke-linecap': 'round' }, svg);
-  el('path', { d: curve(ahead), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '4', 'stroke-opacity': '.45', 'stroke-dasharray': '12 14', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: curve(holds.slice(0, lastSeen + 1)), fill: 'none', stroke: '#101418', 'stroke-width': '11', 'stroke-opacity': '.45', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: curve(walked), fill: 'none', stroke: '#f4efe4', 'stroke-width': '5', 'stroke-opacity': '.9', 'stroke-linecap': 'round' }, svg);
+  el('path', { d: curve(ahead), fill: 'none', stroke: '#efe9dc', 'stroke-width': '3.6', 'stroke-opacity': '.55', 'stroke-dasharray': '11 13', 'stroke-linecap': 'round' }, svg);
   el('path', { d: curve(lair ? lost.concat([lair]) : lost), fill: 'none', stroke: '#e9e4d8', 'stroke-width': '3', 'stroke-opacity': '.18', 'stroke-dasharray': '4 16' }, svg);
   if (lair) {
     el('ellipse', { cx: lair.x, cy: lair.y, rx: 250, ry: 150, fill: '#5a1712', opacity: 0.55, filter: 'url(#soft)' }, svg);
