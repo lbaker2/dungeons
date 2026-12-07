@@ -39,6 +39,7 @@ import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
+import { merge3 } from './merge'
 import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
@@ -83,12 +84,17 @@ const sheet = atom({ plugin: 'dungeons', key: 'sheet' } as const, 'fighter')
 const mapFocus = atom({ plugin: 'dungeons', key: 'mapFocus' } as const, null as string | null)
 // Why the ledger file stopped updating, shown once on the table; null while it's current.
 const ledgerFileError = atom({ plugin: 'dungeons', key: 'ledgerFileError' } as const, null as string | null)
+// The campaign this session plays. Several can share a repository: each has its
+// own quest, map, ledger and rolls, and they share the one party.
+const MAIN = 'main'
+const playing = atom({ plugin: 'dungeons', key: 'playing' } as const, { name: MAIN, others: [] as string[] })
 
 const PANE = 'dungeons-table'
 const PLUGIN = 'dungeons'
 const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
-const LEDGER_FILE = '.dungeons/ledger.md'
-const CODEX_FILE = '.dungeons/codex.md'
+// A campaign's files: .dungeons/ for the main campaign, .dungeons/campaigns/<name>/ for another.
+const campaignDir = (name = active) => (name === MAIN ? '.dungeons' : `.dungeons/campaigns/${name}`)
+const fileOf = (file: string) => `${campaignDir()}/${file}`
 // The project's files are written under the folder the session started in, not
 // wherever a shell has wandered since (a worktree inside the project, say).
 const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
@@ -287,6 +293,14 @@ let partyHome = ''
 // Set once the stored record has been read at session start; until then
 // nothing is written, so a failed read can never overwrite the party.
 let loaded = false
+// The campaign this session plays, and each stored value as this session last
+// read or wrote it: the base a save merges from, so two sessions saving to the
+// same key keep each other's changes.
+let active = MAIN
+const base = new Map<string, unknown>()
+// Keys, mini bosses and quests belong to the campaign whose map they sit on.
+const inThisCampaign = (x: { campaign?: string }) => (x.campaign ?? MAIN) === active
+const tagged = () => (active === MAIN ? {} : { campaign: active })
 // Questions taken up the mountain, in order, waiting for the Oracle's answer.
 const pendingQuestions: string[] = []
 
@@ -400,9 +414,48 @@ async function appendCalibration($: EngineInterface, records: CalRecord[]): Prom
   }
 }
 
+// The party's record: one per repository, shared by every campaign in it.
 function storeKey(name: string, home = partyHome || cwd): string {
   return `${name}:${home}`
 }
+
+// A campaign's own table (quest, rolls, ledger, map). The main campaign keeps
+// the keys older versions wrote, so a repository's first campaign needs no move.
+function tableKey(name: string, home = partyHome || cwd, which = active): string {
+  return which === MAIN ? `${name}:${home}` : `${name}:${home}#${which}`
+}
+
+const CAMPAIGN_NAME = /^[a-z0-9][a-z0-9-]{0,30}$/
+
+// The campaigns stored for this repository, by name.
+async function campaignNames($: EngineInterface): Promise<string[]> {
+  const prefix = `campaign:${partyHome || cwd}`
+  const names = new Set<string>()
+  for (const key of await $.store.keys()) {
+    if (key === prefix) names.add(MAIN)
+    else if (key.startsWith(`${prefix}#`)) names.add(key.slice(prefix.length + 1))
+  }
+  return [...names].sort((a, b) => (a === MAIN ? -1 : b === MAIN ? 1 : a.localeCompare(b)))
+}
+
+// Saves one value: re-reads what's stored with its version, merges this
+// session's changes since its base onto it, and writes that only while the key
+// still stands at that version. If another session wrote in between, it merges
+// again onto theirs. The merged value is the new base.
+async function saveKey($: EngineInterface, key: string, mine: unknown): Promise<unknown> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const held = (await $.store.get(key, { isVersioned: true })) as { value: unknown; version: number }
+    const merged = merge3(base.get(key), mine, held.value)
+    const res = await $.store.set(key, merged, { ifVersion: held.version })
+    if (res.isSet) {
+      base.set(key, merged)
+      return merged
+    }
+  }
+  throw new Error(`the store kept changing under ${key}`)
+}
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 // The repository a folder belongs to: the folder holding its shared .git,
 // the same for every worktree and subfolder of it. '' when it isn't one.
@@ -470,7 +523,7 @@ async function loadoutOf($: EngineInterface): Promise<Loadout> {
 async function refreshOdds($: EngineInterface): Promise<void> {
   const load = await loadoutOf($)
   const keys = ((await read($, progress)).keys ?? []).filter(k => k.status === 'held')
-  const keyBonus = (msId: string) => keys.filter(k => k.opens.includes(msId)).reduce((s, k) => s + k.bonus, 0)
+  const keyBonus = (msId: string) => keys.filter(k => inThisCampaign(k) && k.opens.includes(msId)).reduce((s, k) => s + k.bonus, 0)
   // Odds come from the stored modifiers each time, so nothing is counted twice:
   // a road rated before modifiers were kept gets its old total as one modifier.
   const redo = <T extends { dc?: number; mod?: number; odds?: number; modifiers?: Modifier[]; edge?: Edge }>(x: T, msId: string): T => {
@@ -495,30 +548,32 @@ async function refreshOdds($: EngineInterface): Promise<void> {
 async function persist($: EngineInterface): Promise<void> {
   if (!cwd || !loaded) return
   await refreshOdds($)
-  // A party never loses XP. If the record already stored is further along than
-  // the one in hand, it was missed at load: bring it back rather than overwrite it.
+  // Every save merges: another session in this repository may have saved the
+  // party (or this campaign) since, and its XP, records and ledger lines stay.
+  // A read that fails writes nothing, so a party never loses what it earned.
   try {
-    const stored = (await $.store.get(storeKey('progress'))) as Partial<Progress> | undefined
-    const mine = await read($, progress)
-    if (stored && typeof stored === 'object' && typeof stored.xp === 'number' && stored.xp > mine.xp) {
-      await update($, progress, () => ({ ...blankProgress(), ...stored }))
-    }
+    const pr = await read($, progress)
+    const p = (await saveKey($, storeKey('progress'), pr)) as Partial<Progress>
+    if (!sameValue(p, pr)) await update($, progress, () => ({ ...blankProgress(), ...p }))
+    const c = await read($, campaign)
+    const cm = (await saveKey($, tableKey('campaign'), c)) as Campaign | null
+    if (!sameValue(cm, c)) await update($, campaign, () => (cm ? { ...blankCampaign(), ...cm } : null))
+    const r = await read($, rolls)
+    const rm = (await saveKey($, tableKey('rolls'), r.slice(-50))) as Roll[]
+    if (!sameValue(rm, r)) await update($, rolls, () => rm)
+    const l = await read($, ledger)
+    const lm = (await saveKey($, tableKey('ledger'), l.slice(-500))) as LedgerEntry[]
+    if (!sameValue(lm, l)) await update($, ledger, () => lm)
+    const m = await read($, campaignMap)
+    const mm = (await saveKey($, tableKey('map'), m)) as CampaignMap | null
+    if (!sameValue(mm, m)) await update($, campaignMap, () => mm)
   } catch {
-    // Read failed: write nothing over the party this time.
     return
   }
-  await $.store.set(storeKey('campaign'), await read($, campaign))
-  await $.store.set(storeKey('rolls'), (await read($, rolls)).slice(-50))
-  await $.store.set(storeKey('ledger'), (await read($, ledger)).slice(-500))
-  await $.store.set(storeKey('progress'), await read($, progress))
-  await $.store.set(storeKey('map'), await read($, campaignMap))
   await writeMapFile($)
 }
 
 // The illustrated map, redrawn whenever the campaign is saved.
-const MAP_FILE = '.dungeons/map.html'
-const MAP_DATA_FILE = '.dungeons/map.json'
-const MAP_SHARE_FILE = '.dungeons/map-share.html'
 async function writeMapFile($: EngineInterface): Promise<void> {
   const map = await read($, campaignMap)
   if (map === null) return
@@ -570,19 +625,19 @@ async function writeMapFile($: EngineInterface): Promise<void> {
             }),
           }
         : null,
-    history: prog.history.map(q => ({ ...q, loadout: [], retro: '' })),
+    history: prog.history.filter(inThisCampaign).map(q => ({ ...q, loadout: [], retro: '' })),
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
     updated: await $.clock.now(),
-    keys: (prog.keys ?? []).filter(k => k.status === 'held').map(k => ({ id: k.id, name: k.name, finding: k.finding, opens: k.opens, bonus: k.bonus })),
-    bosses: (prog.bosses ?? []).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, lore: b.lore ?? '', status: b.status, note: b.note })),
+    keys: (prog.keys ?? []).filter(k => k.status === 'held' && inThisCampaign(k)).map(k => ({ id: k.id, name: k.name, finding: k.finding, opens: k.opens, bonus: k.bonus })),
+    bosses: (prog.bosses ?? []).filter(inThisCampaign).map(b => ({ id: b.id, milestone: b.milestone, name: b.name, lore: b.lore ?? '', status: b.status, note: b.note })),
   }
   try {
-    await $.fs.write(inProject(MAP_FILE), renderMapHtml(data))
+    await $.fs.write(inProject(fileOf('map.html')), renderMapHtml(data))
     // For sharing as a Claude artifact (dungeons:share-map): the campaign as
     // data, and the page that reads it from the artifact's database.
-    await $.fs.write(inProject(MAP_DATA_FILE), JSON.stringify(data))
-    await $.fs.write(inProject(MAP_SHARE_FILE), renderSharedMapPage(map.campaign))
+    await $.fs.write(inProject(fileOf('map.json')), JSON.stringify(data))
+    await $.fs.write(inProject(fileOf('map-share.html')), renderSharedMapPage(map.campaign))
   } catch {
     // The map in the pane still works.
   }
@@ -605,7 +660,7 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
     lines.push(`- \`${entry.time}\` **${entry.actor}** · ${entry.text}`)
   }
   const text = `${lines.join('\n')}\n`
-  const path = inProject(LEDGER_FILE)
+  const path = inProject(fileOf('ledger.md'))
   let failure = ''
   // One retry: a write can collide with another of this session's own (EBUSY).
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -621,7 +676,7 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
   if (failure && !was) {
     // The ledger still lives in the pane and the store; say once that the file is stale.
     await update($, ledgerFileError, () => cut(`${path}: ${failure}`, 200))
-    $.ui.toast(`dungeons: couldn't write ${LEDGER_FILE}, so the file is behind. The ledger on the table is current.`)
+    $.ui.toast(`dungeons: couldn't write ${fileOf('ledger.md')}, so the file is behind. The ledger on the table is current.`)
   } else if (!failure && was) {
     await update($, ledgerFileError, () => null)
   }
@@ -700,18 +755,23 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
     loaded = false
+    base.clear()
     partyHome = (await repoHome($, cwd)) || cwd
+    // A reload keeps the campaign this session chose; a new session starts on the main one.
+    active = (await read($, playing)).name || MAIN
     const readAt = (home: string) =>
       Promise.all([
-        $.store.get(storeKey('campaign', home)),
-        $.store.get(storeKey('rolls', home)),
-        $.store.get(storeKey('ledger', home)),
+        $.store.get(tableKey('campaign', home)),
+        $.store.get(tableKey('rolls', home)),
+        $.store.get(tableKey('ledger', home)),
         $.store.get(storeKey('progress', home)),
-        $.store.get(storeKey('map', home)),
+        $.store.get(tableKey('map', home)),
       ])
     let found: unknown[]
+    let homeProgress: unknown
     try {
       found = await readAt(partyHome)
+      homeProgress = found[3]
     } catch {
       // The store couldn't be read: play on, but write nothing over the party.
       found = []
@@ -747,6 +807,23 @@ export const register: Register = (on, options) => {
     }
     if (found.length === 5) loaded = true
     const [c, r, l, pr, mp] = scrub(found.length === 5 ? found : [undefined, undefined, undefined, undefined, undefined])
+    if (loaded) {
+      // What's stored here now is the base each save merges from. The blank
+      // values stand in for nothing stored, so a counter another session starts
+      // meanwhile adds to this one's instead of replacing it.
+      base.set(storeKey('progress'), homeProgress ?? blankProgress())
+      base.set(tableKey('campaign'), c ?? null)
+      base.set(tableKey('rolls'), r ?? [])
+      base.set(tableKey('ledger'), l ?? [])
+      base.set(tableKey('map'), mp ?? null)
+    }
+    try {
+      await update($, playing, () => ({ name: active, others: [] }))
+      const names = await campaignNames($)
+      await update($, playing, () => ({ name: active, others: names.filter(n => n !== active) }))
+    } catch {
+      // The list of other campaigns is a convenience.
+    }
     if (mp && typeof mp === 'object') await update($, campaignMap, () => mp as CampaignMap)
     if (pr && typeof pr === 'object') await update($, progress, () => ({ ...blankProgress(), ...(pr as Partial<Progress>) }))
     if (c && typeof c === 'object') await update($, campaign, () => ({ ...blankCampaign(), ...(c as Partial<Campaign>) }))
@@ -1061,6 +1138,22 @@ export const register: Register = (on, options) => {
         required: ['failure'],
       },
     }
+
+    await $.tool.register({
+      name: 'campaigns',
+      title: 'Campaigns',
+      isDeferred: false,
+      description:
+        'Several campaigns can run in one repository, such as two Linear initiatives played in parallel sessions. Each has its own quest, map, ledger, rolls and shared map; every campaign shares the one party (level, XP, the Vault, skill records, keys and mini bosses). ' +
+        'Call with no fields to list this repository\'s campaigns and see which one this session plays. Pass name to play that campaign in this session, starting it if it\'s new: the current one is saved first, and the table switches. ' +
+        `The first campaign is "${MAIN}". When the player names a campaign (such as /dungeons:campaign --in billing), switch to it before anything else.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'The campaign to play: lowercase letters, digits and dashes, such as "billing".' },
+        },
+      },
+    })
 
     await $.tool.register({
       name: 'codex',
@@ -1449,7 +1542,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'dungeon-map' }, async $ => {
     if ((await read($, campaignMap)) === null) return { text: 'There is no campaign map yet. Draw one at the war table: /dungeons:war-table.' }
     await writeMapFile($)
-    const path = inProject(MAP_FILE)
+    const path = inProject(fileOf('map.html'))
     try {
       const { platform } = await $.session.info()
       const opener = platform === 'macos' ? 'open' : platform === 'windows' ? 'explorer' : 'xdg-open'
@@ -1892,7 +1985,7 @@ export const register: Register = (on, options) => {
       ...members.reduce((acc, k) => bump(acc, k, { quests: 1, victories: won ? 1 : 0 }), p),
       xp: totalXp,
       skills,
-      history: [...p.history, { quest: c.quest, dc, outcome: won ? 'victory' : 'defeat', xp, loadout, retro, milestone: c.milestone } as const].slice(-30),
+      history: [...p.history, { quest: c.quest, dc, outcome: won ? 'victory' : 'defeat', xp, loadout, retro, milestone: c.milestone, ...tagged() } as const].slice(-30),
       levelUp: leveled ? toLevel.level : p.levelUp,
     }))
     await update($, campaign, cur =>
@@ -2305,7 +2398,7 @@ export const register: Register = (on, options) => {
     const keys = prog.keys ?? []
     const msName = (id: string) => map?.arcs.flatMap(x => x.milestones).find(m => m.id === id)?.name ?? id
     const ring = () => {
-      const held = (prog.keys ?? keys).filter(k => k.status === 'held')
+      const held = (prog.keys ?? keys).filter(k => k.status === 'held' && inThisCampaign(k))
       return held.length ? held.map(k => `${k.id} 🗝 ${k.name} (+${k.bonus}): opens ${k.opens.map(msName).join(', ')}`).join('\n') : 'The keyring is empty.'
     }
     const drop = str(a.drop, 20)
@@ -2328,7 +2421,7 @@ export const register: Register = (on, options) => {
     const c = await read($, campaign)
     let n = 1
     while (keys.some(k => k.id === `k${n}`)) n += 1
-    const key: Key = { id: `k${n}`, name, finding: str(a.finding, 240), opens, bonus: clampInt(a.bonus, 1, 3, 1), evidence, quest: c?.quest ?? '', status: 'held' }
+    const key: Key = { id: `k${n}`, name, finding: str(a.finding, 240), opens, bonus: clampInt(a.bonus, 1, 3, 1), evidence, quest: c?.quest ?? '', status: 'held', ...tagged() }
     await update($, progress, p => ({ ...p, keys: [...(p.keys ?? []), key] }))
     openPane($)
     await log($, 'Party', 'map', `forged the key **${name}** (+${key.bonus}): opens ${opens.map(msName).join(', ')}`)
@@ -2368,7 +2461,7 @@ export const register: Register = (on, options) => {
     let n = 1
     while (bosses.some(b => b.id === `b${n}`)) n += 1
     const bossLore = str(a.lore, 80)
-    const boss: MiniBoss = { id: `b${n}`, milestone: ms.id, name, ...(bossLore ? { lore: bossLore } : {}), status, quest: c?.quest ?? '', note }
+    const boss: MiniBoss = { id: `b${n}`, milestone: ms.id, name, ...(bossLore ? { lore: bossLore } : {}), status, quest: c?.quest ?? '', note, ...tagged() }
     await update($, progress, p => ({ ...p, bosses: [...(p.bosses ?? []), boss] }))
     openPane($)
     await log($, 'Party', 'map', `${status === 'alive' ? 'revealed' : 'revealed and beat'} the mini boss **${name}** at ${ms.name}${note ? `: ${note}` : ''}`)
@@ -2376,6 +2469,71 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The short rest: a regroup between rooms ---------------------------------
+
+  // --- Campaigns: several in one repository, one party ------------------------
+
+  on('tool.run', { tool: 'mcp__dungeons__campaigns' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const describe = async (name: string) => {
+      const [c, m] = (await Promise.all([$.store.get(tableKey('campaign', undefined, name)), $.store.get(tableKey('map', undefined, name))])) as [Partial<Campaign> | null | undefined, Partial<CampaignMap> | null | undefined]
+      const quest = c && c.quest && !c.completed ? `${c.quest} (${c.stage ?? 'tavern'})` : 'no quest underway'
+      return `${name === active ? '▶ ' : '  '}${name}${m?.campaign ? `: ${m.campaign}` : ''} · ${quest}`
+    }
+    const wanted = str(a.name, 40).toLowerCase()
+    if (!wanted) {
+      const names = await campaignNames($)
+      if (!names.includes(active)) names.push(active)
+      const lines = await Promise.all(names.map(describe))
+      return { result: [`This session plays "${active}". Campaigns in this repository:`, ...lines, 'Every campaign shares the party.'].join('\n') }
+    }
+    if (!CAMPAIGN_NAME.test(wanted)) return { result: `"${wanted}" can't name a campaign: use lowercase letters, digits and dashes, up to 31, such as "billing".` }
+    if (wanted === active) return { result: `This session already plays "${active}".` }
+    if (!loaded) return { result: 'The party\'s record couldn\'t be read at the start of this session, so switching campaigns would risk it. Start a new session.' }
+    const from = active
+    // Save the campaign being left, then take up the other one from the store.
+    await persist($)
+    const known = (await campaignNames($)).includes(wanted)
+    active = wanted
+    let stored: unknown[]
+    try {
+      stored = await Promise.all([
+        $.store.get(tableKey('campaign')),
+        $.store.get(tableKey('rolls')),
+        $.store.get(tableKey('ledger')),
+        $.store.get(tableKey('map')),
+      ])
+    } catch {
+      active = from
+      return { result: `The campaign "${wanted}" couldn't be read, so this session stays on "${from}".` }
+    }
+    const [c, r, l, mp] = scrub(stored)
+    base.set(tableKey('campaign'), c ?? null)
+    base.set(tableKey('rolls'), r ?? [])
+    base.set(tableKey('ledger'), l ?? [])
+    base.set(tableKey('map'), mp ?? null)
+    await update($, campaign, () => (c && typeof c === 'object' ? { ...blankCampaign(), ...(c as Partial<Campaign>) } : null))
+    await update($, rolls, () => (Array.isArray(r) ? (r as Roll[]) : []))
+    const entries = Array.isArray(l) ? (l as LedgerEntry[]) : []
+    await update($, ledger, () => entries)
+    await update($, round, () => entries.reduce((n, x) => Math.max(n, x.round), 0))
+    await update($, campaignMap, () => (mp && typeof mp === 'object' ? (mp as CampaignMap) : null))
+    await update($, paths, () => [])
+    await update($, mapFocus, () => null)
+    const names = await campaignNames($)
+    await update($, playing, () => ({ name: active, others: [...new Set([...names, from])].filter(n => n !== active) }))
+    await log($, 'DM', 'campaign', known ? `takes up the campaign "${active}" (from "${from}")` : `starts the campaign "${active}" (from "${from}")`)
+    await persist($)
+    await writeLedgerFile($)
+    openPane($)
+    const lvl = levelOf((await read($, progress)).xp)
+    return {
+      result: [
+        known ? `This session now plays "${active}": ${await describe(active)}.` : `This session now plays the new campaign "${active}". Its table is empty: draw its map at the war table, or start a quest in the tavern.`,
+        `The party is the same: level ${lvl.level} (${lvl.title}). "${from}" is saved and waits where it was.`,
+        `Its files are in ${campaignDir()}/.`,
+      ].join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The Arcanum: how this is built elsewhere, and where it breaks, with sources --
 
@@ -2393,13 +2551,13 @@ export const register: Register = (on, options) => {
     const tiers = (['canon', 'field', 'hint'] as const).map(t => `${codex.sources.filter(s => s.tier === t).length} ${t}`).join(', ')
     await log($, 'Keeper', 'campaign', `📜 opens the Arcanum on ${codex.topic}: ${codex.pitfalls.length} pitfall${codex.pitfalls.length === 1 ? '' : 's'} from ${codex.sources.length} source${codex.sources.length === 1 ? '' : 's'} (${tiers})${codex.gaps ? `; not found: ${cut(codex.gaps, 120)}` : ''}`)
     try {
-      await $.fs.write(inProject(CODEX_FILE), `# The codex: ${codex.topic}\n\n${codexBrief(codex).split('\n').slice(2).join('\n')}\n`)
+      await $.fs.write(inProject(fileOf('codex.md')), `# The codex: ${codex.topic}\n\n${codexBrief(codex).split('\n').slice(2).join('\n')}\n`)
     } catch {
       // The codex lives on the table and in every brief; the file is a convenience.
     }
     return {
       result: [
-        `The codex is recorded and written to ${CODEX_FILE}. Every Wizard and the Archmage get it in their brief.`,
+        `The codex is recorded and written to ${fileOf('codex.md')}. Every Wizard and the Archmage get it in their brief.`,
         `Show the player the blueprint and the pitfalls in a few lines, with the sources by tier${codex.sources.every(s => s.tier === 'hint') ? ', and say plainly that every source is a hint: nothing canon or field-tested backs this yet' : ''}.`,
         c.circle && !c.circle.ruling && !c.circle.skipped ? '' : `Then convene the Circle (circle, action "convene")${c.questDc >= CIRCLE.minDc ? '' : ' if the quest is risky, or have the Wizard scry the paths from the codex'}.`,
       ]
@@ -2947,7 +3105,7 @@ export const register: Register = (on, options) => {
     if (next) await update($, progress, p => ({ ...p, xp: Math.max(p.xp, next.xp), levelUp: next.level }))
     // A key whose every door is now open has done its work.
     const reachedNow = new Set([...map.arcs.flatMap(x => x.milestones.filter(m => m.status === 'reached').map(m => m.id)), id])
-    const turned = ((await read($, progress)).keys ?? []).filter(k => k.status === 'held' && k.opens.every(o => reachedNow.has(o)))
+    const turned = ((await read($, progress)).keys ?? []).filter(k => k.status === 'held' && inThisCampaign(k) && k.opens.every(o => reachedNow.has(o)))
     if (turned.length) {
       await update($, progress, p => ({ ...p, keys: (p.keys ?? []).map(k => (turned.some(t => t.id === k.id) ? { ...k, status: 'used' as const } : k)) }))
     }
@@ -3175,6 +3333,7 @@ export const register: Register = (on, options) => {
     const current = await read($, view)
     const c = await read($, campaign)
     const rollList = await read($, rolls)
+    const play = await read($, playing)
     const pathList = await read($, paths)
     const spinning = await read($, tumble)
     const entries = await read($, ledger)
@@ -3253,11 +3412,11 @@ export const register: Register = (on, options) => {
       const chapterOf = (i: number) => `Chapter ${i + 1}`
       const short = (name: string, n: number) => (name.length > n ? `${cut(name, n - 1)}…` : name)
       const foesAt = (id: string) => {
-        const list = (prog.bosses ?? []).filter(b => b.milestone === id)
+        const list = (prog.bosses ?? []).filter(b => inThisCampaign(b) && b.milestone === id)
         const alive = list.filter(b => b.status === 'alive').length
         return { alive, beaten: list.length - alive }
       }
-      const keysAt = (id: string) => (prog.keys ?? []).filter(k => k.status === 'held' && k.opens.includes(id)).reduce((t, k) => t + k.bonus, 0)
+      const keysAt = (id: string) => (prog.keys ?? []).filter(k => k.status === 'held' && inThisCampaign(k) && k.opens.includes(id)).reduce((t, k) => t + k.bonus, 0)
 
       // The road: every arc on one line, done behind, fog ahead collapsed.
       const fogCount = arcs.filter(a => a.status === 'fog').length
@@ -3321,7 +3480,7 @@ export const register: Register = (on, options) => {
                 {arc.milestones.map((ms, k) => {
                   const isFrontier = frontier !== undefined && ms.id === frontier.id && arc.status === 'current'
                   const done = ms.status === 'reached'
-                  const quests = prog.history.filter(q => q.milestone === ms.id)
+                  const quests = prog.history.filter(q => inThisCampaign(q) && q.milestone === ms.id)
                   const wins = quests.filter(q => q.outcome === 'victory').length
                   const here = c !== null && c.milestone === ms.id && !c.completed && c.quest !== ''
                   const last = k === arc.milestones.length - 1
@@ -3363,7 +3522,7 @@ export const register: Register = (on, options) => {
                       )}
                       {(isFrontier || here) &&
                         (prog.bosses ?? [])
-                          .filter(b => b.milestone === ms.id && b.status === 'alive')
+                          .filter(b => inThisCampaign(b) && b.milestone === ms.id && b.status === 'alive')
                           .map(b => (
                             <Text wrap="truncate-end">
                               <Text dimColor>{rail}</Text>
@@ -3699,7 +3858,7 @@ export const register: Register = (on, options) => {
           {tabs}
           {shown.length === 0 && (
             <Text dimColor>
-              Nothing recorded yet. Every turn, roll, stage change and commit lands here, and in {LEDGER_FILE}.
+              Nothing recorded yet. Every turn, roll, stage change and commit lands here, and in {fileOf('ledger.md')}.
             </Text>
           )}
           <Box flexDirection="column">
@@ -3719,10 +3878,10 @@ export const register: Register = (on, options) => {
           </Box>
           {fileError ? (
             <Text color="warning" wrap="wrap">
-              ⚠ {LEDGER_FILE} stopped updating ({fileError}). The ledger here is current.
+              ⚠ {fileOf('ledger.md')} stopped updating ({fileError}). The ledger here is current.
             </Text>
           ) : (
-            <Text dimColor>Also written to {LEDGER_FILE}</Text>
+            <Text dimColor>Also written to {fileOf('ledger.md')}</Text>
           )}
         </Box>
       )
@@ -3746,6 +3905,14 @@ export const register: Register = (on, options) => {
         {tabs}
         {banner}
         {levelBar}
+
+        {/* Which campaign, when the repository has more than one */}
+        {(play.name !== MAIN || play.others.length > 0) && (
+          <Text wrap="truncate-end">
+            <Text bold>⚑ {play.name}</Text>
+            {play.others.length > 0 && <Text dimColor> · also in this repo: {play.others.join(', ')}</Text>}
+          </Text>
+        )}
 
         {/* Quest */}
         {c === null ? (

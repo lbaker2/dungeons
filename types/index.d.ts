@@ -154,10 +154,12 @@ export type Key = {
   evidence: string
   quest: string
   status: 'held' | 'used'
+  // The campaign whose map holds the milestones it opens; none for the main campaign.
+  campaign?: string
 }
 
 // A mini boss: a hard problem a quest revealed at a milestone, still standing or beaten.
-export type MiniBoss = { id: string; milestone: string; name: string; lore?: string; status: 'alive' | 'defeated'; quest: string; note: string }
+export type MiniBoss = { id: string; milestone: string; name: string; lore?: string; status: 'alive' | 'defeated'; quest: string; note: string; campaign?: string }
 
 // The Herald: a question for a person, when the answer lives in someone's head
 // and not in Linear, Notion or the repo. Drafted, approved by the player, sent
@@ -233,6 +235,8 @@ export type QuestRecord = {
   loadout: string[]
   retro: string
   milestone?: string
+  // The campaign it was played in; none for the main campaign.
+  campaign?: string
 }
 
 export type ClassRecord = { turns: number; rolls: number; wins: number; quests: number; victories: number }
@@ -312,6 +316,8 @@ declare module 'claude-code' {
       mapFocus: string | null
       // Why .dungeons/ledger.md stopped updating, or null while it's current.
       ledgerFileError: string | null
+      // The campaign this session plays, and the repository's other campaigns.
+      playing: { name: string; others: string[] }
       map: Shaped<CampaignMap | null>
     }
   }

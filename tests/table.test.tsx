@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { merge3 } from '../hooks/merge'
 
 const PANE = {
   plugin: 'dungeons',
@@ -1229,4 +1230,135 @@ test('a Circle in full agreement earns its modifier, and only the player skips t
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Rename', dc: 8 }] } as never)).result)).toMatch(/Convene it/)
   await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip', reason: 'I planned this one myself with my own reviewers.' } as never)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Rename', dc: 8 }] } as never)).result)).toMatch(/1 rooms planned/)
+})
+
+test('a save merges with what another session saved: counters add, records merge by id, lines append', async () => {
+  const base = { xp: 100, skills: [{ name: 'tdd', wins: 1 }], keys: [{ id: 'k1', status: 'held' }], history: ['a'], levelUp: null }
+  const mine = { xp: 140, skills: [{ name: 'tdd', wins: 2 }], keys: [{ id: 'k1', status: 'used' }], history: ['a', 'b'], levelUp: null }
+  const theirs = { xp: 160, skills: [{ name: 'tdd', wins: 1 }, { name: 'rails', wins: 1 }], keys: [{ id: 'k1', status: 'held' }, { id: 'k2', status: 'held' }], history: ['a', 'c'], levelUp: { level: 2 } }
+  expect(merge3(base, mine, theirs)).toEqual({
+    xp: 200,
+    skills: [{ name: 'tdd', wins: 2 }, { name: 'rails', wins: 1 }],
+    keys: [{ id: 'k1', status: 'used' }, { id: 'k2', status: 'held' }],
+    history: ['a', 'c', 'b'],
+    levelUp: { level: 2 },
+  })
+  // Nothing stored yet: mine stands. Mine unchanged: theirs stands. A trimmed log drops what mine dropped.
+  expect(merge3(undefined, { xp: 5 }, undefined)).toEqual({ xp: 5 })
+  expect(merge3({ xp: 5 }, { xp: 5 }, { xp: 9 })).toEqual({ xp: 9 })
+  expect(merge3(['1', '2', '3'], ['2', '3', '4'], ['1', '2', '3', 'x'])).toEqual(['2', '3', 'x', '4'])
+  // A record mine removed goes, unless theirs changed it meanwhile.
+  expect(merge3([{ id: 'r1', n: 1 }], [], [{ id: 'r1', n: 1 }])).toEqual([])
+  expect(merge3([{ id: 'r1', n: 1 }], [], [{ id: 'r1', n: 2 }])).toEqual([{ id: 'r1', n: 2 }])
+})
+
+// A store two sessions share, with versions as the engine keeps them; the test
+// writes to it directly as the other session.
+function sharedStore(on: On, seed: Record<string, unknown> = {}) {
+  const data = new Map<string, { value: unknown; version: number }>(Object.entries(seed).map(([k, v]) => [k, { value: v, version: 1 }]))
+  const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+  // The other session's write, slipped in right after this session's next read of a key.
+  const between = new Map<string, (v: unknown) => unknown>()
+  on('store.get', (_, e) => {
+    const h = data.get(e.key)
+    const out = { value: copy(h?.value), version: h?.version ?? 0 }
+    const write = between.get(e.key)
+    if (write) {
+      between.delete(e.key)
+      data.set(e.key, { value: copy(write(copy(h?.value))), version: (h?.version ?? 0) + 1 })
+    }
+    return out
+  })
+  on('store.set', (_, e) => {
+    const cur = data.get(e.key)?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== cur) return { value: { isSet: false, version: cur } }
+    data.set(e.key, { value: copy(e.value), version: cur + 1 })
+    return { value: { isSet: true, version: cur + 1 } }
+  })
+  on('store.keys', () => ({ value: [...data.keys()] }))
+  on('store.delete', (_, e) => {
+    data.delete(e.key)
+    return { value: { isDeleted: true, version: 0 } }
+  })
+  return {
+    between: (key: string, write: (v: unknown) => unknown) => between.set(key, write),
+    get: (key: string) => copy(data.get(key)?.value),
+    set: (key: string, value: unknown) => data.set(key, { value: copy(value), version: (data.get(key)?.version ?? 0) + 1 }),
+  }
+}
+
+function sharedEngine(on: On, seed: Record<string, unknown> = {}) {
+  on('command.register', () => ({ value: { command: 'dungeon-table' } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__dungeons__${e.name}` } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  mock.clock(on, { now: Date.UTC(2026, 11, 2, 20, 0) })
+  return sharedStore(on, seed)
+}
+
+test('two sessions in one repository keep each other\'s XP and ledger lines', async ($, on) => {
+  const store = sharedEngine(on, {
+    'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing', stage: 'scout' } as never)
+
+  // Another session in the same repository saves 100 XP and a ledger line of its own.
+  const p = store.get('progress:/repo') as { xp: number }
+  store.set('progress:/repo', { ...p, xp: p.xp + 100 })
+  const l = store.get('ledger:/repo') as unknown[]
+  store.set('ledger:/repo', [...l, { time: '20:01', round: 1, actor: 'Fighter', kind: 'turn', text: 'cleared a room in the other session' }])
+
+  // This session saves next: the other's XP and line stay, and come into this session too.
+  // The other session even writes again between this save's read and its write: the save merges again.
+  store.between('progress:/repo', v => ({ ...(v as { xp: number }), xp: (v as { xp: number }).xp + 7 }))
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', note: 'the Wizard is scrying' } as never)
+  expect((store.get('progress:/repo') as { xp: number }).xp).toBe(507)
+  const lines = (store.get('ledger:/repo') as { text: string }[]).map(x => x.text)
+  expect(lines.some(t => /cleared a room in the other session/.test(t))).toBe(true)
+  expect(lines.some(t => /the Wizard is scrying/.test(t))).toBe(true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /cleared a room in the other session/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a repository runs several campaigns: each keeps its own table, and they share the party', async ($, on) => {
+  const store = sharedEngine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Search reindex', stage: 'crawl' } as never)
+
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaigns', name: 'Billing Team' } as never)).result)).toMatch(/can't name a campaign/)
+  const started = String((await $.tool.call({ tool: 'mcp__dungeons__campaigns', name: 'billing' } as never)).result)
+  expect(started).toMatch(/now plays the new campaign "billing"/)
+  expect(started).toMatch(/level 3/)
+  expect(started).toMatch(/\.dungeons\/campaigns\/billing\//)
+  // The new campaign's table starts empty.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)).not.toMatch(/Search reindex/)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Team plan billing', stage: 'tavern' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'defeat', retro: 'The webhook retries for three days, so we need idempotency before anything else.' } as never)
+
+  const listed = String((await $.tool.call({ tool: 'mcp__dungeons__campaigns' } as never)).result)
+  expect(listed).toMatch(/This session plays "billing"/)
+  expect(listed).toMatch(/  main · Search reindex \(crawl\)/)
+  expect(listed).toMatch(/▶ billing · Team plan billing/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /⚑ billing/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /also in this repo: main/ })).toBeTruthy()
+  await ui.unmount()
+
+  // The party is one: the defeat's XP is the party's, wherever it's played.
+  const xp = store.get('progress:/repo') as { xp: number; history: { quest: string; campaign?: string }[] }
+  expect(xp.xp).toBeGreaterThan(400)
+  expect(xp.history.at(-1)).toMatchObject({ quest: 'Team plan billing', campaign: 'billing' })
+  expect(store.get('campaign:/repo#billing')).toMatchObject({ quest: 'Team plan billing' })
+
+  // Back to the main campaign: its quest is where it was left, and a reload keeps the choice.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaigns', name: 'main' } as never)).result)).toMatch(/now plays "main": ▶ main · Search reindex \(crawl\)/)
+  await $.tool.call({ tool: 'mcp__dungeons__campaigns', name: 'billing' } as never)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaigns' } as never)).result)).toMatch(/This session plays "billing"/)
 })

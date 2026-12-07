@@ -2,6 +2,17 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.7.0 (2026-12-06)
+
+**New**
+- **Several campaigns in one repository** (#3). Each campaign has its own quest, map, ledger, rolls and shared map, and they all share the one party: level, XP, the Vault, skill records, keys and mini bosses. The new `campaigns` tool lists the repository's campaigns and switches a session to one, starting it if it's new; `/dungeons:campaign --in billing` plays the `billing` campaign. A named campaign's files live in `.dungeons/campaigns/<name>/`. The table shows the campaign this session plays and the others running in the repo, and a reload keeps the session on its campaign. Keys, mini bosses and quests are tagged with their campaign, so one campaign's milestones never pick up another's.
+
+**Fixed**
+- **Saves merge instead of overwrite.** Each save re-reads what's stored and applies only this session's changes since its last save: XP and other counters add, records merge by id, and ledger lines and rolls append. Two sessions in the same repository, on different campaigns or the same one, no longer erase each other's XP, records or ledger. Writes are versioned: if another session saves between a save's read and its write, the save merges again onto theirs.
+
+**Migrating**
+- Nothing to do. A repository's existing campaign becomes `main` and keeps its stored state and `.dungeons/` files.
+
 ## 0.6.0 (2026-12-06)
 
 **New**

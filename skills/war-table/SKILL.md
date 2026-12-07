@@ -33,7 +33,7 @@ Every arc, milestone, villain and boss gets a name from the campaign's world (`l
 
 ## Session zero: draw the map
 
-1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. The initiative is the **campaign**. Read it within the limits above, through the Cartographer.
+1. **Find the campaign.** Ask the player which Linear initiative this is, or use the one they named: $ARGUMENTS. The initiative is the **campaign**. If this repository already has a campaign on another initiative, this one needs its own: call `campaigns` with a short name for it (such as `billing`) before drawing, so the other campaign's map isn't replaced. Read it within the limits above, through the Cartographer.
 2. **State the outcome.** Write it as a win condition, "You'll know you've won when…", from the initiative's description. Confirm it with the player.
    **Name the big boss**: the hardest thing standing between the party and that outcome, which the team usually knows from the start even when its arc is still fog (a migration nobody wants to touch, a customer with impossible terms). Pass it as `boss` with a one-line `bossNote`. It waits at the end of the road on the map.
 3. **Lay out the arcs.** Each project in the initiative is an **arc**, in the order the team plans them (target dates, then the order Linear lists them).
