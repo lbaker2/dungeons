@@ -2,6 +2,16 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.6.0 (2026-12-06)
+
+**New**
+- **The Keeper of the Arcanum** (`dungeons:arcanum`). Before a hard quest is planned, the Keeper researches how this kind of thing is built elsewhere and where it breaks, from reputable sources, and records a **codex** with the new `codex` tool: the blueprint, the pitfalls (each citing its sources) and the sources, tiered canon, field or hint. Every Wizard and the Archmage get it in their brief, it's written to `.dungeons/codex.md`, and the table shows its topic and how many sources are canon or field.
+- **The Circle of Wizards** (`/dungeons:circle`). On a quest of DC 13 or more, or one marked risky, two to five Wizards plan the same quest blind, each on Sonnet, and **the Archmage** (`dungeons:archmage`, on Opus) rules on their plans. The new `circle` tool convenes it, records each plan and the ruling, and seats each Wizard on its own. Splits the code can't settle become fog tiles for the scouts, and a Circle in full agreement earns its path a +2. `plan_rooms` waits for the ruling unless the player skips the Circle with their reason.
+- **The failure trial.** Every plan walks to its end and plays how it breaks: a crash halfway, the same thing twice, two actors at once, a failing dependency, a half-applied change, the edges. Each stop cites a codex source, a link or a path in our code; uncited stops are refused, and failures nothing stops become fog. The boss gets the ruled trial in its brief and tests that the build really stops each one.
+
+**Changed**
+- The Wizard puts every path through the failure trial before rating it. The scout stage, the briefing, the DM and the Round Table know the Arcanum and the Circle; the Round Table can forge a codex that carried a quest into a buff.
+
 ## 0.5.1 (2026-12-05)
 
 **Fixed**

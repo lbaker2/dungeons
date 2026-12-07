@@ -30,7 +30,7 @@ Seat only the members who took part. The player sits at the head of the table an
 
 ## Proposals
 
-The Bard turns the lines into **proposals**, each a change to one skill: what to add, fix or cut, in a sentence. Name a new skill to forge when no existing skill fits (dungeons:forge-buff). Flagged skills in the Vault get a proposal or are retired.
+The Bard turns the lines into **proposals**, each a change to one skill: what to add, fix or cut, in a sentence. Name a new skill to forge when no existing skill fits (dungeons:forge-buff). When the Keeper of the Arcanum opened a codex for this quest (`.dungeons/codex.md`) and it carried the plan, propose forging it into a buff for that terrain, keeping its sources, so the next quest there starts with it. Flagged skills in the Vault get a proposal or are retired.
 
 Put each proposal to the player for a yes or no. Then record the table once with `round_table`: the `opening` limerick, the `seats` (each with `worked` and `says`), and the `proposals` with `approved` or `declined`.
 

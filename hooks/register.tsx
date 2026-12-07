@@ -5,6 +5,7 @@ import type {
   Arc,
   Campaign,
   CampaignMap,
+  Circle,
   Milestone,
   Edge,
   CalRecord,
@@ -36,6 +37,7 @@ import type {
 } from '../types'
 import { ABILITY_NAMES, SHEETS, modifierOf, sheetKeyOf } from './classes'
 import { CLEAR_VETO, brierText, clarityOf } from './crystal'
+import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
 import {
@@ -86,6 +88,7 @@ const PANE = 'dungeons-table'
 const PLUGIN = 'dungeons'
 const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
 const LEDGER_FILE = '.dungeons/ledger.md'
+const CODEX_FILE = '.dungeons/codex.md'
 // The project's files are written under the folder the session started in, not
 // wherever a shell has wandered since (a worktree inside the project, say).
 const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
@@ -1044,6 +1047,98 @@ export const register: Register = (on, options) => {
       },
     })
 
+    const TRIAL_SCHEMA = {
+      type: 'array',
+      maxItems: CIRCLE.trialMax,
+      description: 'The failure trial: each way the plan breaks at the end, and what in the plan stops it. Leave stop empty where nothing does.',
+      items: {
+        type: 'object',
+        properties: {
+          failure: { type: 'string', description: 'How it breaks, such as "a worker stalls past its lease and writes after another took the job".' },
+          stop: { type: 'string', description: 'What in the plan stops it, or empty if nothing does yet.' },
+          cite: { type: 'string', description: 'What says the stop works: a codex source id (s2), an https link, or a path in our code (src/outbox.ts:42). Needed for every stop.' },
+        },
+        required: ['failure'],
+      },
+    }
+
+    await $.tool.register({
+      name: 'codex',
+      title: 'The Arcanum',
+      isDeferred: false,
+      description:
+        'The Keeper of the Arcanum (dungeons:arcanum) records the codex for this quest: how this kind of thing is usually built (the blueprint), where it is known to break (pitfalls, each citing its sources), and the sources themselves, tiered: ' +
+        `canon (${TIER_WORDS.canon}), field (${TIER_WORDS.field}), hint (${TIER_WORDS.hint}). ` +
+        'Every Wizard and the Archmage get the codex in their brief, and cite its sources by id in their failure trials. The Circle doesn\'t sit without one. Call with no fields to read it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          topic: { type: 'string', description: 'What was researched, in a line, such as "lease-based job claiming over a message queue".' },
+          blueprint: { type: 'string', description: 'How this is usually built, in a few lines, as the sources describe it.' },
+          pitfalls: {
+            type: 'array',
+            maxItems: CODEX.pitfalls,
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string', description: 'Where it breaks, in a line, especially late: the trap that only shows at the end.' },
+                sources: { type: 'array', items: { type: 'string' }, description: 'The source ids that describe it, such as s1.' },
+              },
+              required: ['text', 'sources'],
+            },
+          },
+          sources: {
+            type: 'array',
+            maxItems: CODEX.sources,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Your id for it, such as s1; the plugin numbers them in order.' },
+                title: { type: 'string' },
+                ref: { type: 'string', description: 'An https link, or a path in our code when the code is the reference.' },
+                tier: { type: 'string', enum: ['canon', 'field', 'hint'] },
+                note: { type: 'string', description: 'What it is good for, in a line.' },
+              },
+              required: ['title', 'ref', 'tier'],
+            },
+          },
+          gaps: { type: 'string', description: 'What the Keeper looked for and could not find a good source for.' },
+        },
+      },
+    })
+
+    await $.tool.register({
+      name: 'circle',
+      title: 'Circle of Wizards',
+      isDeferred: false,
+      description:
+        'The Circle of Wizards plans a quest before the paths are scried. convene (the DM): seat the Circle; its size grows with the quest DC, and risky adds one. ' +
+        'Then dispatch dungeons:wizard once per seat, each blind to the others; the plugin runs them on Sonnet and briefs each with its seat. ' +
+        'plan (a Wizard in the Circle): record your approach and its failure trial, the ways it breaks at the end and what stops each. ' +
+        'ruling (the Archmage, dungeons:archmage): rule on the plans: agree or split, the approach, why, the ruled plan\'s trial, and the open questions, which become fog tiles for the scouts. ' +
+        `skip: plan without the Circle, only with the player's reason. A quest of DC ${CIRCLE.minDc} or more needs a ruling or a skip before plan_rooms. Call with no fields to see the Circle.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['convene', 'plan', 'ruling', 'skip'] },
+          risky: { type: 'boolean', description: 'For convene: the player or the DM marks the quest risky, and one more Wizard sits.' },
+          size: { type: 'integer', minimum: 2, maximum: CIRCLE.max, description: 'For convene: seat this many Wizards instead, when the player asks for more.' },
+          seat: { type: 'integer', minimum: 1, maximum: CIRCLE.max, description: 'For plan: your seat, from your brief.' },
+          approach: { type: 'string', description: 'For plan and ruling: the approach in a few lines: what it builds, in what order, and the key decision.' },
+          trial: TRIAL_SCHEMA,
+          verdict: { type: 'string', enum: ['agree', 'split'], description: 'For ruling: the plans agree on the approach and its hard parts, or they split.' },
+          why: { type: 'string', description: 'For ruling: why this approach, in a few lines, naming what decided it.' },
+          open: {
+            type: 'array',
+            maxItems: CIRCLE.open,
+            description: 'For ruling: questions the code can\'t settle yet: a split between the plans, or a trial line nobody can stop. Each becomes a hidden fog tile for the scouts.',
+            items: { type: 'string' },
+          },
+          reason: { type: 'string', description: 'For skip: the player\'s reason, in their words.' },
+        },
+      },
+    })
+
     await $.tool.register({
       name: 'keyring',
       title: 'Keyring',
@@ -1536,6 +1631,8 @@ export const register: Register = (on, options) => {
       c.pendingRetreat = false
       c.bossRolled = false
       c.crawl = { started: [], finished: [], rested: [], handoffs: [] }
+      c.circle = null
+      c.codex = null
       // The last quest's Court is over: its buffs go back to the armory's shelves.
       if (before.stage === 'court') c.party = c.party.map(m => ({ ...m, buffs: [] }))
       c.armory = null
@@ -2017,6 +2114,14 @@ export const register: Register = (on, options) => {
     const a = e as unknown as Record<string, unknown>
     const c = await read($, campaign)
     if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    if (circleNeeded(c)) {
+      await log($, 'Wizard', 'campaign', `was held at the spellbook: a DC ${c.questDc} quest needs the Circle's ruling before rooms are planned`)
+      return {
+        result: c.circle && !c.circle.skipped
+          ? `The Circle is still sitting (${c.circle.plans.length} of ${c.circle.size} plans in${c.circle.plans.length >= 2 ? ', waiting for the Archmage' : ''}). Rooms are planned once the Archmage rules.`
+          : `This quest is DC ${c.questDc}: at DC ${CIRCLE.minDc} and up, the Circle of Wizards plans it before rooms are recorded. Convene it (circle, action "convene"), or skip it only with the player's reason (circle, action "skip"). No rooms were recorded.`,
+      }
+    }
     const load = await loadoutOf($)
     const rooms: PlannedRoom[] = (Array.isArray(a.rooms) ? a.rooms : [])
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
@@ -2271,6 +2376,169 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The short rest: a regroup between rooms ---------------------------------
+
+  // --- The Arcanum: how this is built elsewhere, and where it breaks, with sources --
+
+  on('tool.run', { tool: 'mcp__dungeons__codex' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    if (a.topic === undefined && a.blueprint === undefined) {
+      return { result: c.codex ? codexBrief(c.codex) : 'There is no codex for this quest yet. Dispatch dungeons:arcanum to research one.' }
+    }
+    const codex = codexOf(a, Date.now())
+    if (typeof codex === 'string') return { result: codex }
+    await update($, campaign, x => (x ? { ...x, codex } : x))
+    openPane($)
+    const tiers = (['canon', 'field', 'hint'] as const).map(t => `${codex.sources.filter(s => s.tier === t).length} ${t}`).join(', ')
+    await log($, 'Keeper', 'campaign', `📜 opens the Arcanum on ${codex.topic}: ${codex.pitfalls.length} pitfall${codex.pitfalls.length === 1 ? '' : 's'} from ${codex.sources.length} source${codex.sources.length === 1 ? '' : 's'} (${tiers})${codex.gaps ? `; not found: ${cut(codex.gaps, 120)}` : ''}`)
+    try {
+      await $.fs.write(inProject(CODEX_FILE), `# The codex: ${codex.topic}\n\n${codexBrief(codex).split('\n').slice(2).join('\n')}\n`)
+    } catch {
+      // The codex lives on the table and in every brief; the file is a convenience.
+    }
+    return {
+      result: [
+        `The codex is recorded and written to ${CODEX_FILE}. Every Wizard and the Archmage get it in their brief.`,
+        `Show the player the blueprint and the pitfalls in a few lines, with the sources by tier${codex.sources.every(s => s.tier === 'hint') ? ', and say plainly that every source is a hint: nothing canon or field-tested backs this yet' : ''}.`,
+        c.circle && !c.circle.ruling && !c.circle.skipped ? '' : `Then convene the Circle (circle, action "convene")${c.questDc >= CIRCLE.minDc ? '' : ' if the quest is risky, or have the Wizard scry the paths from the codex'}.`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
+  // --- The Circle of Wizards: blind plans, the failure trial, the Archmage's ruling --
+
+  on('tool.run', { tool: 'mcp__dungeons__circle' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c = await read($, campaign)
+    if (c === null || !c.quest) return { result: 'There is no quest on the table. Start one in the tavern first.' }
+    const action = str(a.action, 10)
+    const ci = c.circle ?? null
+    const save = async (circle: Circle, fog?: FogTile[]) => {
+      await update($, campaign, x => (x ? { ...x, circle, ...(fog ? { fog } : {}) } : x))
+      openPane($)
+    }
+
+    if (action === '') {
+      if (!ci) return { result: `No Circle has sat for this quest.${c.questDc >= CIRCLE.minDc ? ` At DC ${c.questDc} it needs one before rooms are planned: convene it, or skip it with the player's reason.` : ''}` }
+      if (ci.skipped) return { result: `The player chose to plan without the Circle: ${ci.skipped}` }
+      return {
+        result: [
+          `The Circle: ${ci.size} seats (${ci.reason}), ${ci.seated} Wizard${ci.seated === 1 ? '' : 's'} sent in, ${ci.plans.length} plan${ci.plans.length === 1 ? '' : 's'} recorded.`,
+          ci.ruling
+            ? `The Archmage ruled (${ci.ruling.verdict}): ${ci.ruling.approach}${ci.ruling.open.length ? `\nOpen: ${ci.ruling.open.join(', ')}` : ''}`
+            : ci.plans.length >= 2
+              ? 'Waiting for the Archmage: dispatch dungeons:archmage.'
+              : `Waiting for ${ci.size - ci.plans.length} more plan${ci.size - ci.plans.length === 1 ? '' : 's'}.`,
+        ].join('\n'),
+      }
+    }
+
+    if (action === 'convene') {
+      if (!c.codex) {
+        await log($, 'DM', 'campaign', 'went to convene the Circle, but the Arcanum hasn\'t been opened')
+        return { result: 'The Circle plans from the codex, and there isn\'t one yet. Dispatch dungeons:arcanum: the Keeper researches how this is built elsewhere and where it breaks, and records the codex. Then convene.' }
+      }
+      const risky = a.risky === true
+      const asked = typeof a.size === 'number'
+      const size = asked ? clampInt(a.size, 2, CIRCLE.max, CIRCLE.base) : circleSize(c.questDc, risky)
+      const reason = asked ? `${size} asked for` : `DC ${c.questDc || '?'}${risky ? ', marked risky' : ''}`
+      await save({ size, reason, seated: 0, plans: [], ruling: null })
+      await log($, 'DM', 'campaign', `🜂 convenes the Circle of Wizards: ${size} seats (${reason})`)
+      return {
+        result: [
+          `The Circle sits with ${size} seats.`,
+          `Dispatch dungeons:wizard ${size} times, in parallel, each with the same brief: the quest, the win condition, the fog tiles and the constraints. Give none of them another's plan. The plugin runs each on Sonnet and tells it its seat.`,
+          'Each Wizard reads the code, plans, puts the plan through the failure trial and records it with circle (action "plan").',
+          'When the plans are in, dispatch dungeons:archmage to rule on them. The plugin hands it every recorded plan.',
+        ].join('\n'),
+      }
+    }
+
+    if (action === 'plan') {
+      if (!ci || ci.skipped) return { result: 'No Circle is sitting. The DM convenes it first (circle, action "convene").' }
+      if (ci.ruling) return { result: 'The Archmage has already ruled. To plan again, the DM convenes a new Circle.' }
+      const seat = clampInt(a.seat, 1, ci.size, Math.min(ci.plans.length + 1, ci.size))
+      const approach = str(a.approach, CIRCLE.approach)
+      const trial = trialOf(a.trial)
+      if (!approach) return { result: 'The plan needs its approach: what it builds, in what order, and the key decision, in a few lines.' }
+      if (trial.length < CIRCLE.trialMin) {
+        return {
+          result: `The failure trial needs at least ${CIRCLE.trialMin} ways the plan breaks at the end, each with what stops it (or an empty stop where nothing does). Walk the plan to its end and try a crash halfway, the same thing happening twice, two actors at once, a dependency failing, old data or a half-applied change, and the edges.`,
+        }
+      }
+      const unsourced = citeProblem(trial, c.codex)
+      if (unsourced) return { result: unsourced }
+      const plans = [...ci.plans.filter(p => p.seat !== seat), { seat, approach, trial, at: Date.now() }].sort((x, y) => x.seat - y.seat)
+      await save({ ...ci, plans })
+      const open = gaps(trial).length
+      await log($, 'Wizard', 'campaign', `🜂 seat ${seat} of ${ci.size} lays a plan: ${cut(approach.replace(/\s+/g, ' '), 140)} (trial: ${trial.length} ways it breaks${open ? `, ${open} with nothing stopping it` : ', each one stopped'})`)
+      return { result: `Seat ${seat}'s plan is recorded for the Archmage. Report it to the DM in full. You won't see the other seats' plans, and they won't see yours.` }
+    }
+
+    if (action === 'ruling') {
+      if (!ci || ci.skipped) return { result: 'No Circle is sitting, so there is nothing to rule on.' }
+      if (ci.plans.length < 2) return { result: `The Archmage rules on at least two plans; ${ci.plans.length} of ${ci.size} are in. Wait for the other Wizards.` }
+      const verdict = a.verdict === 'split' ? 'split' : 'agree'
+      const approach = str(a.approach, CIRCLE.approach)
+      const why = str(a.why, CIRCLE.why)
+      const trial = trialOf(a.trial)
+      if (!approach || !why) return { result: 'The ruling needs the approach it rules for and why, naming what decided it.' }
+      if (trial.length < CIRCLE.trialMin) return { result: `The ruling needs the ruled plan's failure trial: at least ${CIRCLE.trialMin} ways it breaks and what stops each. The boss tests it after the crawl.` }
+      const unsourced = citeProblem(trial, c.codex)
+      if (unsourced) return { result: unsourced }
+      const hinted = onHints(trial, c.codex)
+      const asked = (Array.isArray(a.open) ? a.open : []).map(x => str(x, 200)).filter(Boolean)
+      const unstopped = gaps(trial).map(t => `Nothing in the plan stops this yet: ${t.failure}`)
+      const questions = [...asked, ...unstopped].slice(0, CIRCLE.open)
+      if (verdict === 'split' && questions.length === 0) return { result: 'A split needs at least one open question: what the plans disagree on that the code can\'t settle. If the code settles it, the Circle agrees.' }
+      const taken = new Set(c.fog.map(t => t.id))
+      let n = 1
+      const tiles: FogTile[] = questions.map(text => {
+        while (taken.has(`c${n}`)) n++
+        const id = `c${n}`
+        taken.add(id)
+        return { id, text, status: 'hidden' }
+      })
+      const ruling = { verdict, approach, why, trial: trial.filter(t => t.stop), open: tiles.map(t => t.id), at: Date.now() } as const
+      await save({ ...ci, ruling: { ...ruling, trial: [...ruling.trial], open: [...ruling.open] } }, [...c.fog, ...tiles])
+      const agreed = verdict === 'agree' && tiles.length === 0 && hinted.length === 0
+      await log(
+        $,
+        'Archmage',
+        'campaign',
+        `🜂 rules for: ${cut(approach.replace(/\s+/g, ' '), 140)}. ${verdict === 'agree' ? `The Circle agrees (${ci.plans.length} of ${ci.size})` : 'The Circle splits'}${tiles.length ? `; open, as fog: ${tiles.map(t => `${t.id} ${cut(t.text, 80)}`).join('; ')}` : ''}`,
+      )
+      return {
+        result: [
+          `The ruling is recorded: ${verdict === 'agree' ? 'the Circle agrees' : 'the Circle splits'}. Read the player the approach, why, and anything open.`,
+          agreed
+            ? `With every plan in agreement and every trial line stopped by something better than a hint, the Wizard may rate the ruled path with the modifier "the Circle agreed" +${CIRCLE.agreeBonus}.`
+            : verdict === 'agree' && tiles.length === 0
+              ? `The Circle agrees, but ${hinted.length} stop${hinted.length === 1 ? ' rests' : 's rest'} only on a hint (${hinted.map(t => t.cite).join(', ')}): no agreement bonus until a scout backs ${hinted.length === 1 ? 'it' : 'them'} with code or a better source.`
+              : '',
+          tiles.length
+            ? `Open questions are hidden fog tiles now (${tiles.map(t => t.id).join(', ')}). Before the paths are scried, send the scouts after them: the Rogue to spike our own code, the Ranger for docs and how outside systems behave, the Herald when only a person knows. A path resting on a tile still hidden rolls with disadvantage.`
+            : '',
+          'Then dispatch dungeons:wizard to lay out the paths with scry_paths: the ruled approach first, and any seat\'s approach the Archmage didn\'t rule out beside it. The ruled trial goes into the spec, and to the boss on its own.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    }
+
+    if (action === 'skip') {
+      const reason = str(a.reason, 300)
+      if (!reason) return { result: 'Only the player skips the Circle, with their reason. Ask them, and pass it in their words.' }
+      await save({ ...(ci ?? { size: 0, reason: '', seated: 0, plans: [], ruling: null }), skipped: reason })
+      await log($, 'DM', 'campaign', `plans without the Circle, on the player's word: ${reason}`)
+      return { result: 'The party plans without the Circle. The Wizard lays out the paths alone.' }
+    }
+
+    return { result: `Unknown action "${action}". Use convene, plan, ruling or skip, or no fields to see the Circle.` }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   on('tool.run', { tool: 'mcp__dungeons__short_rest' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
@@ -2779,12 +3047,42 @@ export const register: Register = (on, options) => {
         extra.push(enchantmentBrief(cur, lead))
         await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
       }
+      let model: 'sonnet' | undefined
+      const ci = cur?.circle ?? null
       if (cur && cls === 'wizard') {
+        // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
+        if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
+          const seat = ci.seated + 1
+          await update($, campaign, x => (x && x.circle ? { ...x, circle: { ...x.circle, seated: seat } } : x))
+          extra.push(seatBrief(cur, seat, ci.size))
+          model = 'sonnet'
+          await log($, 'Wizard', 'turn', `takes seat ${seat} of ${ci.size} in the Circle`)
+        }
+        if (cur.codex) extra.push(codexBrief(cur.codex))
         extra.push(loadoutBrief(cur, (await read($, progress)).skills))
+      }
+      if (cls === 'arcanum' && cur?.codex) {
+        extra.push(`## The codex so far\nThere is already a codex for this quest; add to it or correct it, and record the whole codex again.\n\n${codexBrief(cur.codex)}`)
+      }
+      if (cls === 'archmage') {
+        if (!ci || ci.skipped || ci.plans.length < 2) {
+          await log($, 'Archmage', 'turn', 'was not disturbed: the Circle has fewer than two plans')
+          return {
+            deny: ci && !ci.skipped
+              ? `The Archmage rules on the Circle's plans, and ${ci.plans.length} of ${ci.size} are in. Wait for the Wizards to record theirs (circle, action "plan").`
+              : 'The Archmage rules on the Circle\'s plans, and no Circle is sitting. Convene one first (circle, action "convene").',
+          }
+        }
+        if (cur?.codex) extra.push(codexBrief(cur.codex))
+        extra.push(archmageBrief(ci))
+      }
+      if (cls === 'boss' && ci?.ruling) {
+        const t = trialBrief(ci)
+        if (t) extra.push(t)
       }
       if (extra.length > 0) {
         await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
-        return next({ ...e, prompt: `${e.prompt}\n\n${extra.join('\n\n')}` })
+        return next({ ...e, ...(model ? { model } : {}), prompt: `${e.prompt}\n\n${extra.join('\n\n')}` })
       }
     }
     if (type === `${PLUGIN}:oracle`) {
@@ -3476,6 +3774,37 @@ export const register: Register = (on, options) => {
               ))}
             </Text>
           </Box>
+        )}
+
+        {/* The Arcanum */}
+        {c !== null && c.codex && (
+          <Text wrap="truncate-end">
+            <Text bold>Arcanum </Text>
+            {c.codex.topic}
+            <Text dimColor>
+              {' '}· {c.codex.pitfalls.length} pitfall{c.codex.pitfalls.length === 1 ? '' : 's'} · {c.codex.sources.filter(x => x.tier !== 'hint').length} of {c.codex.sources.length} sources canon or field
+            </Text>
+          </Text>
+        )}
+
+        {/* The Circle of Wizards */}
+        {c !== null && c.circle && !c.circle.skipped && (
+          <Text wrap="truncate-end">
+            <Text bold>Circle </Text>
+            {c.circle.ruling ? (
+              <Text color={c.circle.ruling.verdict === 'agree' ? 'success' : 'warning'}>
+                {c.circle.ruling.verdict === 'agree' ? 'agrees' : 'splits'}
+              </Text>
+            ) : (
+              <Text color="warning">{c.circle.plans.length} of {c.circle.size} plans in</Text>
+            )}
+            {c.circle.ruling && c.circle.ruling.open.length > 0 && (
+              <Text dimColor>
+                {' '}· open {c.circle.ruling.open.map(id => `${id}${c.fog.find(t => t.id === id)?.status === 'hidden' ? '' : ' ✓'}`).join(', ')}
+              </Text>
+            )}
+            {c.circle.ruling && <Text dimColor> · trial of {c.circle.ruling.trial.length}</Text>}
+          </Text>
         )}
 
         {/* The ready check */}

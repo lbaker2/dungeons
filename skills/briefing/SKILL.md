@@ -32,6 +32,7 @@ Read the table with `campaign_update` (no fields) and, for a campaign, the map. 
 2. **You'll know you've won when**: the win condition.
 3. **The rooms**, in order, one line each: what it builds, the Wizard's odds, the Fighter's confidence, the crystal ball's reading where there is one.
 4. **Where it's hardest**: the lowest odds, any gap between the estimates, rooms that needed a buff.
+   When the Arcanum was opened, name the codex's topic and how strong its sources are. When the Circle of Wizards sat, add its ruling in a line (agreed or split) and the failure trial the build must pass, and say which open questions the scouts settled and which are still open.
 5. **What binds us**: the player's enchantments and the fog tiles still hidden.
 6. **How it'll run**: a fresh Fighter per room, a short rest between, the saves and the boss at the end, and where the player will be asked to decide.
 

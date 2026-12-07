@@ -48,7 +48,42 @@ export type Campaign = {
   // The crystal ball's blind readings of the planned rooms, and the rooms already scored.
   readings: Reading[]
   resolved: string[]
+  // The Circle of Wizards: blind plans of the same quest, and the Archmage's ruling on them.
+  circle?: Circle | null
+  // The Keeper of the Arcanum's codex: how this is built elsewhere and where it breaks, with sources.
+  codex?: Codex | null
 }
+
+// canon: official docs, specs, the system's maintainers, our own code. field: well-known
+// engineering write-ups, books, talks and postmortems from named teams. hint: a blog post
+// or forum answer: a lead, not a reason.
+export type SourceTier = 'canon' | 'field' | 'hint'
+export type CodexSource = { id: string; title: string; ref: string; tier: SourceTier; note: string }
+export type CodexPitfall = { text: string; sources: string[] }
+export type Codex = { topic: string; blueprint: string; pitfalls: CodexPitfall[]; sources: CodexSource[]; gaps: string; at: number }
+
+// One way a plan breaks at the end, what stops it, and what says the stop works:
+// a codex source (s2), a URL, or a path in our code. An empty stop is a gap.
+export type TrialLine = { failure: string; stop: string; cite: string }
+
+// One Wizard's blind plan: the approach in a few lines and its failure trial.
+export type CirclePlan = { seat: number; approach: string; trial: TrialLine[]; at: number }
+
+export type CircleRuling = {
+  verdict: 'agree' | 'split'
+  // The approach the Archmage rules for, in a few lines.
+  approach: string
+  why: string
+  // The ruled plan's failure trial: what the build must stop. The boss tests it.
+  trial: TrialLine[]
+  // Fog tiles the ruling raised: splits, gaps and open questions for the scouts.
+  open: string[]
+  at: number
+}
+
+// size: how many Wizards plan blind; seated: how many have been sent in.
+// skipped: the player's reason for planning without the Circle.
+export type Circle = { size: number; reason: string; seated: number; plans: CirclePlan[]; ruling: CircleRuling | null; skipped?: string }
 
 // One look into the crystal ball: the chance the Fighter clears a room on the first attempt.
 export type Reading = { id: string; chance: number; seer: string; why: string }

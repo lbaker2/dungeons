@@ -1058,3 +1058,175 @@ test('a party kept under an old folder key is found and brought to the repositor
   expect(await ui.find({ type: 'Text', text: /found the party's record under \/code\/app\/services\/billing and brought it here: level 3, 400 XP/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and what is open becomes fog', async ($, on) => {
+  const sent: { type: string; model?: string; prompt: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ type: e.subagent_type ?? '', model: e.model, prompt: e.prompt })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Job leases on the outbox', questDc: 15, stage: 'scout', party: [{ class: 'Fighter' }, { class: 'Wizard' }] } as never)
+
+  // A DC 15 quest can't record rooms before the Circle rules.
+  const early = String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Lease table', dc: 12 }] } as never)).result)
+  expect(early).toMatch(/Circle of Wizards plans it before rooms are recorded/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)).not.toMatch(/Lease table/)
+
+  // The Circle plans from a codex: the Keeper of the Arcanum opens it first.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'convene' } as never)).result)).toMatch(/there isn't one yet\. Dispatch dungeons:arcanum/)
+  const codexArgs = {
+    tool: 'mcp__dungeons__codex',
+    topic: 'Lease-based job claiming over a message queue',
+    blueprint: 'Claim jobs with a lease in the database; the queue only wakes workers; fence every write with a token.',
+    pitfalls: [
+      { text: 'A paused worker writes after its lease expired', sources: ['s1'] },
+      { text: 'Redelivery after an ack timeout runs a job twice', sources: ['s2', 's9'] },
+    ],
+    sources: [
+      { id: 's1', title: 'How to do distributed locking', ref: 'https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html', tier: 'field' },
+      { id: 's2', title: 'RabbitMQ: consumer acknowledgements', ref: 'https://www.rabbitmq.com/docs/confirms', tier: 'canon' },
+      { id: 's3', title: 'A forum answer on leases', ref: 'https://example.com/q/1', tier: 'hint' },
+    ],
+    gaps: 'Nothing on fencing with our ORM.',
+  }
+  const uncited = String((await $.tool.call({ ...codexArgs, pitfalls: [{ text: 'Something from memory', sources: [] }] } as never)).result)
+  expect(uncited).toMatch(/cites no source in the codex/)
+  const opened = String((await $.tool.call(codexArgs as never)).result)
+  expect(opened).toMatch(/written to \.dungeons\/codex\.md/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__codex' } as never)).result)).toMatch(/- Redelivery after an ack timeout runs a job twice \[s2\]/)
+
+  const convened = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'convene' } as never)).result)
+  expect(convened).toMatch(/sits with 3 seats/)
+
+  // Each Wizard sent in takes a seat, on Sonnet, blind; once the seats are full, Wizards come as themselves.
+  for (let i = 0; i < 4; i++) await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Plan it', prompt: 'Plan the leases.' })
+  const wizards = sent.filter(s => s.type === 'dungeons:wizard')
+  expect(wizards.slice(0, 3).map(w => w.model)).toEqual(['sonnet', 'sonnet', 'sonnet'])
+  expect(wizards[1]?.prompt).toMatch(/## The Circle of Wizards: seat 2 of 3/)
+  expect(wizards[1]?.prompt).toMatch(/none of you sees the others' plans/)
+  expect(wizards[1]?.prompt).toMatch(/## The codex: Lease-based job claiming[\s\S]*s2 \(canon\) RabbitMQ: consumer acknowledgements/)
+  expect(wizards[3]?.prompt).toMatch(/## The codex: Lease-based job claiming/)
+  expect(wizards[3]?.model).toBeUndefined()
+  expect(wizards[3]?.prompt).not.toMatch(/The Circle of Wizards: seat/)
+
+  // A plan needs its failure trial.
+  const thin = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 1, approach: 'Leases in Postgres.', trial: [{ failure: 'crash', stop: 'retry' }] } as never)).result)
+  expect(thin).toMatch(/at least 3 ways the plan breaks/)
+  // Every stop cites what says it works.
+  const sourceless = String(
+    (
+      await $.tool.call({
+        tool: 'mcp__dungeons__circle',
+        action: 'plan',
+        seat: 1,
+        approach: 'Leases in Postgres.',
+        trial: [
+          { failure: 'A worker crashes', stop: 'The lease expires', cite: 's1' },
+          { failure: 'Delivered twice', stop: 'Idempotency key', cite: '' },
+          { failure: 'Stale writer', stop: 'A fence', cite: 's7' },
+        ],
+      } as never)
+    ).result,
+  )
+  expect(sourceless).toMatch(/These stops cite nothing that checks out:\n- Delivered twice → Idempotency key\n- Stale writer → A fence \[s7\]/)
+  const trial = [
+    { failure: 'A worker crashes holding a lease', stop: 'The lease expires and the job is claimed again', cite: 'app/jobs/lease.rb:12' },
+    { failure: 'The message is delivered twice', stop: 'An idempotency key on the job row', cite: 's2' },
+    { failure: 'A stalled worker wakes after its lease expired and writes', stop: '', cite: '' },
+  ]
+  const one = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 1, approach: 'Leases on the job row in Postgres; RabbitMQ only wakes workers.', trial } as never)).result)
+  expect(one).toMatch(/Seat 1's plan is recorded/)
+  expect(one).not.toMatch(/Seat 2/)
+
+  // The Archmage waits for two plans, then gets them all in its brief.
+  const tooSoon = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
+  expect(tooSoon.deny).toMatch(/1 of 3 are in/)
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 2, approach: 'Leases in Redis with a TTL.', trial: trial.map(t => ({ ...t, stop: t.stop || 'A fencing token checked on write', cite: t.cite || 's1' })) } as never)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
+  const arch = sent.at(-1)
+  expect(arch?.prompt).toMatch(/## The Circle's plans \(2 of 3\)/)
+  expect(arch?.prompt).toMatch(/A stalled worker wakes after its lease expired and writes → \(nothing stops it\)/)
+  expect(arch?.prompt).toMatch(/Leases in Redis with a TTL/)
+  expect(arch?.prompt).toMatch(/A fencing token checked on write \[s1\]/)
+  expect(arch?.prompt).toMatch(/## The codex: Lease-based job claiming/)
+
+  // A split needs an open question; open questions and unstopped failures become hidden fog.
+  const bare = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'ruling', verdict: 'split', approach: 'Postgres leases.', why: 'One store.', trial: trial.map(t => ({ ...t, stop: t.stop || 'x', cite: t.cite || 's1' })) } as never)).result)
+  expect(bare).toMatch(/A split needs at least one open question/)
+  const ruled = String(
+    (
+      await $.tool.call({
+        tool: 'mcp__dungeons__circle',
+        action: 'ruling',
+        verdict: 'split',
+        approach: 'Leases on the job row in Postgres; RabbitMQ only wakes workers.',
+        why: 'The job row is where the result is written, so the fence lives where the write happens.',
+        trial,
+        open: ['Does the worker write results through Postgres or straight to S3?'],
+      } as never)
+    ).result,
+  )
+  expect(ruled).toMatch(/the Circle splits/)
+  expect(ruled).toMatch(/hidden fog tiles now \(c1, c2\)/)
+  expect(ruled).not.toMatch(/the Circle agreed" \+2/)
+  const state = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)
+  expect(state).toMatch(/Fog: 2 hidden/)
+
+  // Now rooms can be planned, and the boss is handed the trial.
+  const planned = String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Lease table', dc: 12 }] } as never)).result)
+  expect(planned).toMatch(/1 rooms planned/)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:boss', description: 'Fight', prompt: 'Review the diff.' })
+  expect(sent.at(-1)?.prompt).toMatch(/## The Circle's failure trial[\s\S]*A worker crashes holding a lease → The lease expires and the job is claimed again \[app\/jobs\/lease\.rb:12\]/)
+  expect(sent.at(-1)?.prompt).not.toMatch(/A stalled worker wakes/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /splits/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /2 pitfalls · 2 of 3 sources canon or field/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /open c1, c2/ })).toBeTruthy()
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /convenes the Circle of Wizards: 3 seats \(DC 15\)/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /opens the Arcanum on Lease-based job claiming over a message queue: 2 pitfalls from 3 sources \(1 canon, 1 field, 1 hint\)/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /open, as fog: c1 Does the worker write[\s\S]*c2 Nothing in the plan stops this yet: A stalled worker/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a Circle in full agreement earns its modifier, and only the player skips the Circle', async ($, on) => {
+  on('tool.call', { tool: 'Agent' }, () => ({ result: {} }))
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Export to CSV', questDc: 13, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip' } as never)).result)).toMatch(/Only the player skips the Circle/)
+  await $.tool.call({
+    tool: 'mcp__dungeons__codex',
+    topic: 'Large CSV exports',
+    blueprint: 'Stream rows from a cursor into the response.',
+    pitfalls: [{ text: 'Buffering the whole export runs out of memory', sources: ['s1'] }],
+    sources: [
+      { title: 'Rails: streaming', ref: 'https://api.rubyonrails.org/classes/ActionController/Live.html', tier: 'canon' },
+      { title: 'A blog post on exports', ref: 'https://example.com/exports', tier: 'hint' },
+    ],
+  } as never)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'convene', risky: true } as never)).result)).toMatch(/sits with 3 seats/)
+  const trial = [
+    { failure: 'The export is huge', stop: 'Stream rows', cite: 's1' },
+    { failure: 'Two exports at once', stop: 'One job per user', cite: 'app/jobs/export_job.rb' },
+    { failure: 'Another tenant\'s rows', stop: 'Scope by account', cite: 'app/models/export.rb:8' },
+  ]
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 1, approach: 'Stream it.', trial } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 2, approach: 'Stream it too.', trial } as never)
+  const ruled = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'ruling', verdict: 'agree', approach: 'Stream it.', why: 'Both found the export controller already streams.', trial } as never)).result)
+  expect(ruled).toMatch(/"the Circle agreed" \+2/)
+  expect(ruled).not.toMatch(/hidden fog tiles/)
+  // A stop resting only on a hint can't carry the agreement bonus.
+  const hinted = String((await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'ruling', verdict: 'agree', approach: 'Stream it.', why: 'Both stream.', trial: [...trial.slice(0, 2), { failure: 'Another tenant\'s rows', stop: 'Scope by account', cite: 's2' }] } as never)).result)
+  expect(hinted).toMatch(/1 stop rests only on a hint \(s2\): no agreement bonus/)
+
+  // A new quest starts without a Circle; the player can skip it with their reason.
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Rename a column', questDc: 14, stage: 'scout' } as never)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Rename', dc: 8 }] } as never)).result)).toMatch(/Convene it/)
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip', reason: 'I planned this one myself with my own reviewers.' } as never)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Rename', dc: 8 }] } as never)).result)).toMatch(/1 rooms planned/)
+})

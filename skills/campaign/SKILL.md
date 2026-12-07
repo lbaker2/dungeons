@@ -22,7 +22,7 @@ Run them in order. Each has its own skill with the details; follow it when you r
 
 1. **Tavern** (dungeons:tavern): question the quest until the ambiguity is gone, set the win condition, log assumptions as fog tiles.
 2. **Muster** (dungeons:muster): pick the party for the terrain and grant buffs.
-3. **Scout** (dungeons:scout): Rogues and Rangers clear fog; the Wizard scries paths with odds; the player picks a path or invents one; the Wizard plans the rooms and the Fighter takes the ready check.
+3. **Scout** (dungeons:scout): Rogues and Rangers clear fog; on a hard or risky quest the Circle of Wizards plans blind and the Archmage rules (dungeons:circle); the Wizard scries paths with odds; the player picks a path or invents one; the Wizard plans the rooms and the Fighter takes the ready check.
 4. **Crawl** (dungeons:crawl): first the Bard's briefing and the council (dungeons:briefing, dungeons:council). Then a fresh Fighter takes each room, rolling before it and committing after it, with a short rest between rooms where the Bard writes the handoff.
 5. **Saves** (dungeons:saves): the Paladin rolls one saving throw per equipped review lens.
 6. **Boss** (dungeons:boss-fight): an adversarial review on a different model; findings go into the loot table.
