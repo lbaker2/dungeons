@@ -57,6 +57,11 @@ export type Campaign = {
 // canon: official docs, specs, the system's maintainers, our own code. field: well-known
 // engineering write-ups, books, talks and postmortems from named teams. hint: a blog post
 // or forum answer: a lead, not a reason.
+// An oath of the party's creed: a skill every class it names keeps on every quest,
+// with no buff slot. classes empty: the whole party. everywhere: from the plugin's
+// options, binding every party the player leads, not sworn by this one.
+export type Oath = { name: string; classes: string[]; why: string; at: number; everywhere?: boolean }
+
 export type SourceTier = 'canon' | 'field' | 'hint'
 export type CodexSource = { id: string; title: string; ref: string; tier: SourceTier; note: string }
 export type CodexPitfall = { text: string; sources: string[] }
@@ -255,6 +260,8 @@ export type Progress = {
   bosses?: MiniBoss[]
   // Questions the Herald carried to people, kept across quests until answered.
   heralds?: Dispatch[]
+  // The party's creed: oaths sworn by this party, binding on every quest with no slot.
+  creed?: Oath[]
 }
 
 export type QuestKind = 'build' | 'plan'

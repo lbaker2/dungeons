@@ -1,7 +1,7 @@
 {
   "name": "dungeons",
   "displayName": "Dungeons & Deployments",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Run agentic software work as a D&D campaign: a party of class agents, buffs as skills, review lenses as saving throws, and a dice table pane that shows the odds of every decision.",
   "author": {
     "name": "lbaker2",
@@ -35,6 +35,12 @@
       "title": "Jev model",
       "description": "The TypeSafe model to call.",
       "default": "jev-latest"
+    },
+    "creed": {
+      "type": "string",
+      "title": "Creed",
+      "description": "Skills every party you lead keeps on every quest, in every repository, with no buff slot: standing rules such as how you write. Comma-separated skill names; add :bard+fighter to bind only some classes, for example: my-writing-style:bard, commit-style:fighter. A party can also swear its own with the creed tool.",
+      "default": ""
     }
   }
 }

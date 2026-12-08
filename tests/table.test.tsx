@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { merge3 } from '../hooks/merge'
 import { bodyFiles, leaks, scannable } from '../hooks/plain'
+import { creedOf, creedOption } from '../hooks/creed'
 
 const PANE = {
   plugin: 'dungeons',
@@ -1410,4 +1411,71 @@ test('the plain-words check finds body files and ignores paths and links', () =>
   expect(leaks(scannable(`gh api repos/lbaker2/dungeons/pulls/3 --body-file .dungeons/quest.md -f body="Fixed."`))).toEqual([])
   expect(leaks('A player on the roster; the third party API.')).toEqual([])
   expect(leaks('Resolved in the crawl after the boss fight.').map(l => l.word)).toEqual(['the boss', 'boss fight'])
+})
+
+test('the party swears a creed: every quest, every agent it binds, and no buff slot', async ($, on) => {
+  const sent: { type: string; prompt: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed' } as never)).result)).toMatch(/has sworn no creed/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'swear', name: 'my-writing-style' } as never)).result)).toMatch(/Only the player swears/)
+  const sworn = String((await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'swear', name: 'my-writing-style', classes: ['Bard'], why: 'How I write, always.' } as never)).result)
+  expect(sworn).toMatch(/binding Bard on every quest, with no buff slot/)
+  await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'swear', name: 'commit-style', why: 'Commits read the same everywhere.' } as never)
+
+  // The muster spends no slot on a sworn skill.
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Refund flow', stage: 'muster' } as never)
+  const mustered = String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update', party: [{ class: 'Bard', buffs: ['my-writing-style', 'changelog'] }, { class: 'Fighter', buffs: ['commit-style', 'tdd'] }] } as never)).result)
+  expect(mustered).toMatch(/Party: Bard \[changelog\], Fighter \[tdd\]/)
+
+  // Every agent it binds is told to load it; others aren't told about oaths that don't bind them.
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'Tell the tale', prompt: 'Write the PR.' })
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:paladin', description: 'Saves', prompt: 'Review.' })
+  expect(sent[0]?.prompt).toMatch(/## The party's creed[\s\S]*- my-writing-style: How I write, always\.[\s\S]*- commit-style/)
+  expect(sent[1]?.prompt).toMatch(/- commit-style/)
+  expect(sent[1]?.prompt).not.toMatch(/my-writing-style/)
+
+  // A sworn skill counts as carried for modifiers.
+  const roll = String((await $.tool.call({ tool: 'mcp__dungeons__scry_paths', paths: [{ name: 'A', dc: 12, modifiers: [{ label: 'Commit style', value: 2, skill: 'commit-style' }] }] } as never)).result)
+  expect(roll).not.toMatch(/nobody carries the skill/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /my-writing-style \(Bard\) · commit-style/ })).toBeTruthy()
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /Bard keeps my-writing-style by the creed, so it takes no slot/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /swore my-writing-style into the party's creed, binding Bard: How I write, always\./ })).toBeTruthy()
+  await ui.unmount()
+
+  // Forsaken only with the player's reason.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'forsake', name: 'commit-style' } as never)).result)).toMatch(/Only the player forsakes/)
+  await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'forsake', name: 'commit-style', reason: 'This repo has its own commit rules.' } as never)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed' } as never)).result)).not.toMatch(/commit-style/)
+})
+
+test('a creed in the plugin options binds every party the player leads', { options: { creed: 'my-writing-style:bard, plain-prs' } }, async ($, on) => {
+  const sent: string[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push(e.prompt)
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const read = String((await $.tool.call({ tool: 'mcp__dungeons__creed' } as never)).result)
+  expect(read).toMatch(/my-writing-style \(Bard\): from your plugin options/)
+  expect(read).toMatch(/plain-prs \(the whole party\)/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'forsake', name: 'plain-prs', reason: 'x' } as never)).result)).toMatch(/plugin's creed option/)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'PR', prompt: 'Write it.' })
+  expect(sent[0]).toMatch(/- my-writing-style\n- plain-prs/)
+})
+
+test('creeds combine: an oath in both counts once, for the classes either names', () => {
+  const opts = creedOption('style:bard, plain:fighter+cleric, ')
+  expect(opts.map(o => [o.name, o.classes])).toEqual([['style', ['bard']], ['plain', ['fighter', 'cleric']]])
+  const all = creedOf([{ name: 'style', classes: ['fighter'], why: 'x', at: 1 }, { name: 'plain', classes: [], why: 'y', at: 1 }], opts)
+  expect(all.map(o => [o.name, o.classes])).toEqual([['style', ['fighter', 'bard']], ['plain', []]])
 })

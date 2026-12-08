@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.8.0 (2026-12-08)
+
+**New**
+- **The party's creed.** Standing rules the party keeps on every quest, such as how it writes, with no buff slot. Each oath is a skill: every agent it binds (the whole party, or the classes named) is told to load it before it starts, and it counts as carried wherever a skill is checked: modifiers, the ready check and the muster, which no longer spends a slot on a sworn skill. Oaths are credited on quest results like buffs, so one that keeps failing shows up flagged. The new `creed` tool reads, swears and forsakes oaths, only on the player's word, and the table shows the creed. The new **Creed** option in the plugin's settings swears skills for every party you lead, such as `my-writing-style:bard`.
+
 ## 0.7.1 (2026-12-08)
 
 **Fixed**

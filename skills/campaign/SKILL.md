@@ -69,6 +69,8 @@ Take one clear question, with the context the Oracle needs (the paths, the fog t
 
 ## At every stage
 
+- **Keep the creed.** If the party has a creed (the table shows it; read it with `creed`), load each oath's skill yourself at the start: you write to the player and to the repository too. The plugin tells every agent the creed binds to load it.
+
 - Call `campaign_update` with the new `stage` when you enter it.
 - Describe the scene in a few lines before asking the player to decide.
 - Brief each agent you dispatch with: the quest and win condition, the room, the DC, its buffs by skill name, the fog tiles that matter, and the time box or round cap.

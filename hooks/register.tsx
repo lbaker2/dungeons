@@ -6,6 +6,7 @@ import type {
   Campaign,
   CampaignMap,
   Circle,
+  Oath,
   Milestone,
   Edge,
   CalRecord,
@@ -40,6 +41,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { CREED, binds, creedBrief, creedFor, creedOf, creedOption, whoLine } from './creed'
 import { PLAIN_OK, bodyFiles, leakNote, leaks, publishes, scannable } from './plain'
 import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
 import {
@@ -107,6 +109,8 @@ const ORACLE_VISITS = 3
 const JEV_ENDPOINT = 'https://api.typesafe.ai/v1/systemone'
 let jev = { token: '', tokenCommand: '', model: 'jev-latest' }
 let jevTokenCache = ''
+// The creed in the plugin's options: binds every party the player leads.
+let creedEverywhere: Oath[] = []
 const jevReady = (): boolean => jev.token !== '' || jev.tokenCommand !== ''
 const BALL_FALLBACK = `${'dungeons'}:crystal-ball`
 const CALIBRATION_FILE = '.dungeons/calibration.jsonl'
@@ -514,11 +518,19 @@ function lockMessage(cls: string, level: number, xp: number): string {
   return `${titleCase(cls)} unlocks at level ${at}${need ? ` (${need.xp} XP)` : ''}. The party is level ${level} with ${xp} XP.`
 }
 
-// What the party carries right now, with each skill's record.
+// The party's creed: its own oaths and those in the plugin's options.
+async function creedNow($: EngineInterface): Promise<Oath[]> {
+  return creedOf((await read($, progress)).creed, creedEverywhere)
+}
+
+// What the party carries right now, with each skill's record. An oath of the
+// creed is carried by every class it binds, with no slot.
 async function loadoutOf($: EngineInterface): Promise<Loadout> {
   const c = await read($, campaign)
   const prog = await read($, progress)
-  return { carried: new Set((c?.party ?? []).flatMap(m => m.buffs)), records: prog.skills }
+  const party = c?.party ?? []
+  const sworn = creedOf(prog.creed, creedEverywhere).filter(o => party.length === 0 || party.some(m => binds(o, m.cls))).map(o => o.name)
+  return { carried: new Set([...party.flatMap(m => m.buffs), ...sworn]), records: prog.skills }
 }
 
 // Odds that rest on skills move with the loadout: recalculate the planned rooms
@@ -753,6 +765,7 @@ export const register: Register = (on, options) => {
     model: opt('jev_model') || 'jev-latest',
   }
   jevTokenCache = ''
+  creedEverywhere = creedOption(opt('creed'))
   // --- Session ------------------------------------------------------------
 
   on('session.start', async ($, e, next) => {
@@ -1147,6 +1160,27 @@ export const register: Register = (on, options) => {
         required: ['failure'],
       },
     }
+
+    await $.tool.register({
+      name: 'creed',
+      title: "The party's creed",
+      isDeferred: false,
+      description:
+        "The party's creed: standing rules the party keeps on every quest, such as how it writes. Each oath is a skill. Unlike a buff it's sworn once, not granted per dungeon, and it takes no slot: " +
+        'every agent it binds is told to load it before it starts, and it counts as carried wherever a skill is checked (modifiers, the ready check, the muster). ' +
+        'Only the player swears or forsakes an oath: record their words, never your own idea. swear: the skill by the name it loads with, the classes it binds (leave out for the whole party), and why. ' +
+        "forsake: the skill and the player's reason. Oaths in the plugin's creed option bind every party the player leads and are changed there. Call with no fields to read the creed.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['swear', 'forsake'] },
+          name: { type: 'string', description: 'The skill, by the name it loads with, such as "my-writing-style".' },
+          classes: { type: 'array', items: { type: 'string' }, description: 'For swear: the classes it binds, such as ["bard"]. Leave out for the whole party.' },
+          why: { type: 'string', description: "For swear: the player's reason, in their words." },
+          reason: { type: 'string', description: "For forsake: the player's reason." },
+        },
+      },
+    })
 
     await $.tool.register({
       name: 'campaigns',
@@ -1822,7 +1856,12 @@ export const register: Register = (on, options) => {
           warnings.push(lockMessage(cls, lvl.level, prog.xp))
           continue
         }
-        const asked = Array.isArray(rec.buffs) ? rec.buffs.map(b => str(b, 60)).filter(Boolean) : []
+        const sworn = creedFor(cls, creedOf(prog.creed, creedEverywhere)).map(o => o.name)
+        const wanted = Array.isArray(rec.buffs) ? rec.buffs.map(b => str(b, 60)).filter(Boolean) : []
+        const asked = wanted.filter(b => !sworn.includes(b))
+        if (asked.length < wanted.length) {
+          notes.push(`${cls} keeps ${wanted.filter(b => sworn.includes(b)).join(', ')} by the creed, so it takes no slot`)
+        }
         const slots = slotsFor(cls, lvl.level)
         const usable: string[] = []
         for (const b of asked) {
@@ -1971,7 +2010,9 @@ export const register: Register = (on, options) => {
     const blockers = clampInt(a.blockersCaught, 0, 20, 0)
     const merged = a.merged === true
     const xp = won ? victoryXp(dc, blockers, merged) : defeatXp(dc, retro)
-    const loadout = c.party.flatMap(m => m.buffs)
+    // The creed is credited with the buffs: an oath that keeps failing shows up flagged at the Round Table.
+    const creedSkills = (await creedNow($)).filter(o => c.party.some(m => binds(o, m.cls))).map(o => o.name)
+    const loadout = [...new Set([...c.party.flatMap(m => m.buffs), ...creedSkills])]
 
     const before = await read($, progress)
     const fromLevel = levelOf(before.xp)
@@ -2263,7 +2304,7 @@ export const register: Register = (on, options) => {
     const prog = await read($, progress)
     const lvl = levelOf(prog.xp)
     const fighter = c.party.find(m => m.cls.toLowerCase() === 'fighter')
-    const carried = new Set(fighter?.buffs ?? [])
+    const carried = new Set([...(fighter?.buffs ?? []), ...creedFor('fighter', creedOf(prog.creed, creedEverywhere)).map(o => o.name)])
     const slots = slotsFor('fighter', lvl.level)
     const answers = (Array.isArray(a.rooms) ? a.rooms : []).filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
     const enchantments = c.enchantments ?? []
@@ -2478,6 +2519,66 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The short rest: a regroup between rooms ---------------------------------
+
+  // --- The creed: standing rules, every quest, no slot -----------------------
+
+  on('tool.run', { tool: 'mcp__dungeons__creed' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const action = str(a.action, 10)
+    const prog = await read($, progress)
+    const own = prog.creed ?? []
+    const show = (list: Oath[]) => list.map(o => `- ${o.name} (${whoLine(o)})${o.everywhere ? ': from your plugin options, for every party you lead' : o.why ? `: ${o.why}` : ''}`)
+    if (!action) {
+      const all = creedOf(own, creedEverywhere)
+      return {
+        result: all.length
+          ? ["The party's creed. Each binds the classes named, on every quest, with no buff slot:", ...show(all)].join('\n')
+          : "The party has sworn no creed. When the player names a standing rule (how the party writes, say) that should hold on every quest, swear it here instead of granting it as a buff.",
+      }
+    }
+    const name = str(a.name, CREED.name)
+    if (!name) return { result: 'Name the skill, by the name it loads with.' }
+    if (action === 'swear') {
+      const why = str(a.why, CREED.why)
+      if (!why) return { result: "Only the player swears an oath. Pass their reason, in their words." }
+      const rec = prog.skills.find(x => x.name === name)
+      if (rec && !isEquippable(rec)) return { result: `${name} is ${rec.status ?? 'unidentified'} found loot and can't be sworn. Have the Paladin identify it first (dungeons:identify).` }
+      if (own.length >= CREED.max && !own.some(o => o.name === name)) return { result: `A creed holds ${CREED.max} oaths. Past that it's a rulebook: forsake one first, or fold two skills into one.` }
+      const classes = (Array.isArray(a.classes) ? a.classes : []).map(c => classKey(str(c, 40))).filter(Boolean)
+      const oath: Oath = { name, classes: [...new Set(classes)], why, at: Date.now() }
+      await update($, progress, p => ({ ...p, creed: [...(p.creed ?? []).filter(o => o.name !== name), oath] }))
+      // A buff the creed now covers gives its slot back.
+      await update($, campaign, c => (c ? { ...c, party: c.party.map(m => (binds(oath, m.cls) ? { ...m, buffs: m.buffs.filter(b => b !== name) } : m)) } : c))
+      await log($, 'Player', 'campaign', `swore ${name} into the party's creed, binding ${whoLine(oath)}: ${why}`)
+      await persist($)
+      openPane($)
+      return {
+        result: [
+          `${name} is sworn into the creed, binding ${whoLine(oath)} on every quest, with no buff slot.`,
+          'Every agent it binds is told to load it before it starts. You keep it too, in whatever you write for the player or the repository.',
+          creedEverywhere.some(o => o.name === name) ? 'It was already in the plugin\'s creed option, which binds every party; this party now swears it too.' : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    }
+    if (action === 'forsake') {
+      const reason = str(a.reason, CREED.why)
+      if (!own.some(o => o.name === name)) {
+        return {
+          result: creedEverywhere.some(o => o.name === name)
+            ? `${name} is sworn in the plugin's creed option, for every party the player leads. Only the player can change it there, in the plugin's settings.`
+            : `${name} isn't in the party's creed.`,
+        }
+      }
+      if (!reason) return { result: "Only the player forsakes an oath. Pass their reason." }
+      await update($, progress, p => ({ ...p, creed: (p.creed ?? []).filter(o => o.name !== name) }))
+      await log($, 'Player', 'campaign', `forsook ${name} from the party's creed: ${reason}`)
+      await persist($)
+      return { result: `${name} is no longer in the party's creed. It can still be granted as a buff for one dungeon.` }
+    }
+    return { result: `Unknown action "${action}". Use swear or forsake, or no fields to read the creed.` }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- Campaigns: several in one repository, one party ------------------------
 
@@ -3187,7 +3288,8 @@ export const register: Register = (on, options) => {
             `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
           ].join('\n\n')
           await log($, 'Fighter', 'turn', `a fresh Fighter enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
-          const withRoom = { ...e, prompt: `${e.prompt}\n\n${brief}` }
+          const oath0 = creedBrief('fighter', await creedNow($))
+          const withRoom = { ...e, prompt: `${e.prompt}\n\n${oath0 ? `${oath0}\n\n` : ''}${brief}` }
           await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
           const lead0 = ENCHANTMENT_BRIEF[cls]
           if (lead0 !== undefined && (cur.enchantments ?? []).length > 0) {
@@ -3209,6 +3311,8 @@ export const register: Register = (on, options) => {
       // they bind, and the party's loadout to the Wizard who rates the odds.
       const cur = await read($, campaign)
       const extra: string[] = []
+      const oath = creedBrief(cls, await creedNow($))
+      if (oath) extra.push(oath)
       const lead = ENCHANTMENT_BRIEF[cls]
       if (cur && lead !== undefined && (cur.enchantments ?? []).length > 0) {
         extra.push(enchantmentBrief(cur, lead))
@@ -3361,6 +3465,7 @@ export const register: Register = (on, options) => {
     const c = await read($, campaign)
     const rollList = await read($, rolls)
     const play = await read($, playing)
+    const creed = creedOf((await read($, progress)).creed, creedEverywhere)
     const pathList = await read($, paths)
     const spinning = await read($, tumble)
     const entries = await read($, ledger)
@@ -3938,6 +4043,14 @@ export const register: Register = (on, options) => {
           <Text wrap="truncate-end">
             <Text bold>⚑ {play.name}</Text>
             {play.others.length > 0 && <Text dimColor> · also in this repo: {play.others.join(', ')}</Text>}
+          </Text>
+        )}
+
+        {/* The creed */}
+        {creed.length > 0 && (
+          <Text wrap="truncate-end">
+            <Text bold>Creed </Text>
+            {creed.map(o => (o.classes.length === 0 ? o.name : `${o.name} (${o.classes.map(titleCase).join(', ')})`)).join(' · ')}
           </Text>
         )}
 
