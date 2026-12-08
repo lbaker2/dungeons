@@ -1,6 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { merge3 } from '../hooks/merge'
+import { bodyFiles, leaks, scannable } from '../hooks/plain'
 
 const PANE = {
   plugin: 'dungeons',
@@ -1361,4 +1362,52 @@ test('a repository runs several campaigns: each keeps its own table, and they sh
   await $.tool.call({ tool: 'mcp__dungeons__campaigns', name: 'billing' } as never)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaigns' } as never)).result)).toMatch(/This session plays "billing"/)
+})
+
+test('game words stay at the table: a PR, reply or commit carrying them is stopped while a campaign is underway', async ($, on) => {
+  const ran: string[] = []
+  on('tool.call', { tool: 'Bash' }, (_, e) => {
+    ran.push(e.command)
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  // No campaign underway: nothing is checked.
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --title "x" --body "The Fighter did it"' } as never)
+  expect(ran).toHaveLength(1)
+
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing retries', stage: 'town' } as never)
+  const leaky = await $.tool.call({
+    tool: 'Bash',
+    command: `gh pr create --title "Retry failed charges" --body "Per the player's ruling 1, the Fighter added backoff. Side quest: alerting. Save point a1b2c3. See .dungeons/ledger.md"`,
+  } as never)
+  expect(leaky.deny).toMatch(/"Fighter" in/)
+  expect(leaky.deny).toMatch(/"player's ruling"/)
+  expect(leaky.deny).toMatch(/"Side quest"/)
+  expect(leaky.deny).toMatch(/"Save point"/)
+  expect(leaky.deny).not.toMatch(/"dungeon/i)
+  expect(leaky.deny).toMatch(/DUNGEONS_PLAIN_OK=1/)
+  expect(ran).toHaveLength(1)
+
+  // Plain words go through; so does a word the player said is the project's own.
+  await $.tool.call({ tool: 'Bash', command: `gh pr create --title "Retry failed charges" --body "Adds exponential backoff to charge retries, as Dana decided. Alerting is a follow-up."` } as never)
+  await $.tool.call({ tool: 'Bash', command: `DUNGEONS_PLAIN_OK=1 gh pr comment 12 --body "Fixed the Rangers roster sync."` } as never)
+  await $.tool.call({ tool: 'Bash', command: `git commit -m "Back off between charge retries"` } as never)
+  expect(ran).toHaveLength(4)
+  const blocked = await $.tool.call({ tool: 'Bash', command: `git commit -m "r2: Wizard's DC 15 room cleared"` } as never)
+  expect(blocked.deny).toMatch(/"Wizard"/)
+  expect(blocked.deny).toMatch(/"DC 15"/)
+  // Commands that publish nothing aren't checked.
+  await $.tool.call({ tool: 'Bash', command: `echo "the Fighter"` } as never)
+  expect(ran).toHaveLength(5)
+})
+
+test('the plain-words check finds body files and ignores paths and links', () => {
+  expect(bodyFiles(`gh pr create --body-file /tmp/pr.md`)).toEqual(['/tmp/pr.md'])
+  expect(bodyFiles(`git commit -F "msg.txt"`)).toEqual(['msg.txt'])
+  expect(bodyFiles(`gh api repos/o/r/pulls/3/comments/9/replies -F body=@reply.md`)).toEqual(['reply.md'])
+  expect(leaks(scannable(`gh api repos/lbaker2/dungeons/pulls/3 --body-file .dungeons/quest.md -f body="Fixed."`))).toEqual([])
+  expect(leaks('A player on the roster; the third party API.')).toEqual([])
+  expect(leaks('Resolved in the crawl after the boss fight.').map(l => l.word)).toEqual(['the boss', 'boss fight'])
 })

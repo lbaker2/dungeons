@@ -40,6 +40,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { PLAIN_OK, bodyFiles, leakNote, leaks, publishes, scannable } from './plain'
 import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
 import {
   ALWAYS,
@@ -297,6 +298,8 @@ let loaded = false
 // read or wrote it: the base a save merges from, so two sessions saving to the
 // same key keep each other's changes.
 let active = MAIN
+// This repository is the game's own (the plugin's source), where its words are the project's language.
+let gameRepo = false
 const base = new Map<string, unknown>()
 // Keys, mini bosses and quests belong to the campaign whose map they sit on.
 const inThisCampaign = (x: { campaign?: string }) => (x.campaign ?? MAIN) === active
@@ -759,6 +762,12 @@ export const register: Register = (on, options) => {
     partyHome = (await repoHome($, cwd)) || cwd
     // A reload keeps the campaign this session chose; a new session starts on the main one.
     active = (await read($, playing)).name || MAIN
+    try {
+      const manifest = await $.fs.read(`${partyHome}/.claude-plugin/plugin.json`)
+      gameRepo = typeof manifest === 'string' && /"name"\s*:\s*"dungeons"/.test(manifest)
+    } catch {
+      gameRepo = false
+    }
     const readAt = (home: string) =>
       Promise.all([
         $.store.get(tableKey('campaign', home)),
@@ -3298,6 +3307,24 @@ export const register: Register = (on, options) => {
 
   // A commit is a save point.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    // Plain words outside the table: while a campaign is underway, text published
+    // to the repository (a PR, a reply, a commit, a ticket) can't carry the game's words.
+    if (publishes(e.command) && !e.command.includes(PLAIN_OK) && !gameRepo && (await read($, campaign)) !== null) {
+      let text = scannable(e.command)
+      for (const f of bodyFiles(e.command)) {
+        try {
+          const body = await $.fs.read(f, { length: 65536 })
+          if (typeof body === 'string') text += `\n${body}`
+        } catch {
+          // A file that can't be read is checked when it's written, by the rule.
+        }
+      }
+      const found = leaks(text)
+      if (found.length > 0) {
+        await log($, 'Paladin', 'campaign', `stopped game words from leaving the table: ${found.map(f => `"${f.word}"`).join(', ')}`)
+        return { deny: leakNote(found) }
+      }
+    }
     const ran = await next(e)
     if ((await read($, campaign)) !== null && /\bgit\s+commit\b/.test(e.command) && ran.deny === undefined && ran.isError !== true) {
       const msg = /-m\s+(?:"([^"]+)"|'([^']+)')/.exec(e.command)

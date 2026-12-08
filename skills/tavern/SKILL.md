@@ -19,4 +19,6 @@ A quest-giver has arrived: $ARGUMENTS
 9. Every assumption that's still unconfirmed, including each Hermit question the player couldn't answer cleanly, becomes a fog tile: `fog: [{ id: "f1", text: "...", status: "hidden" }]`. Keep ids short and stable; later stages update them by id.
 10. **Send the Herald** (dungeons:herald) for a fog tile only a person can settle: the player doesn't know, the docs don't say, and someone has to be asked. The Herald searches first and drafts one short question; the player approves it before it's sent.
 
+**State is read fresh.** Before telling the player a PR's or ticket's state (open, merged, Done, blocked), fetch it again; never quote it from earlier in the session. This holds at every stage, not just the tavern.
+
 **Leave the tavern when** the win condition is agreed, the quest's kind is named, the quest is rated within the party's level, and every assumption is logged. Then go to the muster (dungeons:muster).

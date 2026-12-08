@@ -2,6 +2,13 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.7.1 (2026-12-08)
+
+**Fixed**
+- **Game words no longer leak into the repository** (#8). The Bard has a new rule: everything that leaves the table (PR titles and descriptions, review replies, changelogs, commit messages, tickets) uses the project's plain language, with no class names, no game terms and no signature. "The player's ruling" is "the owner's decision" or the person's name. The Court, the town, the Fighter's commits and the Lens of Law repeat it. While a campaign is underway, the plugin stops a `gh pr`, `gh issue`, `gh api` comment or reply, `gh release` or `git commit` whose text (or body file) carries game words, and says what to write instead. Words that are a project's own language aren't on the list (a sports app's "player"), and the player can wave a command through with `DUNGEONS_PLAIN_OK=1`. The plugin's own repository is exempt.
+- **The crawl works in the quest's own worktree** (#7). The party makes a worktree for the quest's branch before the first room and sends every Fighter there, never switching branches in the main checkout, where another session may be working.
+- **State is read fresh** (#7). Before telling the player a PR's or ticket's state, the DM fetches it again instead of quoting an earlier check. In the tavern, the campaign's rules for every stage, and the DM.
+
 ## 0.7.0 (2026-12-06)
 
 **New**

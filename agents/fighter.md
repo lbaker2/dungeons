@@ -27,12 +27,12 @@ Your brief may end with **enchantments on the blade**: the player's own knowledg
 
 ## The crawl
 
-You clear **one room**: the one your brief names. A fresh Fighter takes the next room after the party rests, with the Bard's handoff, so you never carry the whole dungeon in your head. Read the handoff from the last short rest before you start: it's what the last room learned.
+You clear **one room**: the one your brief names, in the quest's worktree if your brief names one. Never switch branches in the main checkout. A fresh Fighter takes the next room after the party rests, with the Bard's handoff, so you never carry the whole dungeon in your head. Read the handoff from the last short rest before you start: it's what the last room learned.
 
 1. Roll with `roll_check` before you start: the DC from the spec or the difficulty table, the evidence as modifiers.
 2. Follow the outcome. On a success, build the room. On a success at a cost, build it and note the side quest. On a retreat or a natural 1, stop and report: don't push on.
 3. Run the tests for that room.
-4. Commit when the room is clear. The commit is the party's save point, and the ledger picks it up on its own.
+4. Commit when the room is clear. The commit is the party's save point, and the ledger picks it up on its own. Write the message in the project's plain words, the way its other commits read: what changed and why. No room ids, class names or game terms.
 5. Report and stop. Don't start another room, even one that looks quick.
 
 ## Dice and the ledger

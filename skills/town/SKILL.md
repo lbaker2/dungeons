@@ -6,8 +6,8 @@ description: The end of a Dungeons & Deployments quest. The Bard tells the tale 
 # Return to town
 
 1. Call `campaign_update` with `stage: "town"`.
-2. Dispatch **dungeons:bard** to write the PR description from the diff and the ledger (`.dungeons/ledger.md`): what changed, why this path, how it was tested, what's deferred.
-3. List the side quests (should-fix items past their rounds, nits, costs from "success at a cost" rolls) and offer to file them as tickets.
+2. Dispatch **dungeons:bard** to write the PR title and description from the diff and the ledger (`.dungeons/ledger.md`): what changed, why this approach, how it was tested, what's deferred. The ledger is in game terms; the PR is not. It's in the project's plain words, with no class names, no game terms and no signature (the Bard's rule).
+3. List the side quests (should-fix items past their rounds, nits, costs from "success at a cost" rolls) and offer to file them as tickets, written plainly as follow-ups.
 4. Open the PR and add it to the merge queue only with the player's go-ahead. When people review it, the party answers at the Court (dungeons:court).
 5. **Claim the XP** with `quest_result` `outcome: "victory"`, the number of `blockersCaught` by the saves and the boss, and `merged`. Buffs expire and equipped skills are credited on their own. If the PR isn't merged yet, the loadout is held in the armory for the Court. If the party leveled up, tell the player what unlocked, and name any skill that became attuned.
 6. **Check the milestone.** If the quest moved a milestone on the campaign map, check whether the milestone's check now holds. If it does and the player agrees, call `milestone_reached` with the evidence: the party levels up. After an arc's last milestone, go back to the war table (dungeons:war-table) to redraw the map.

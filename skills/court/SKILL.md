@@ -19,7 +19,7 @@ The tale is told; now the lords of the realm judge it. The Court is review by pe
 
    Show the player the sorted list before anyone fixes anything.
 4. **The Fighter fixes, the Cleric keeps it green.** Dispatch **dungeons:fighter** with the blockers, should-fix items and cheap nits: one commit per comment, the commit message naming the comment. Roll as in the crawl when a fix is risky. The Fighter only fixes: it never writes replies and never posts.
-5. **The Bard answers.** Dispatch **dungeons:bard** with each comment, its commit (or the player's ruling) and the ledger. It drafts one short reply per thread:
+5. **The Bard answers.** Dispatch **dungeons:bard** with each comment, its commit (or the owner's decision on it) and the ledger. It drafts one short reply per thread, in the project's plain words (the Bard's rule: no class names, no game terms, no signature):
    - **Changed**: what changed, in a sentence, and the commit.
    - **Not changed**: why, in a sentence, and the side quest or ticket it became, if any.
    - **Question**: the answer, or a question back.

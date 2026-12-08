@@ -20,6 +20,7 @@ Review only through this lens. The law is the codebase's own, not your taste.
    - Check it against what reads it: the keys and types the consumer expects (the schema, the loader, a neighbouring file of the same kind), required fields present, and nothing the consumer ignores or rejects. A key misspelled is a feature silently off.
    - Cite what the parser returned for every finding.
 4. Check the player's enchantments, if the brief carries any. They're this quest's own law: the work must honor each one, and breaking one is a blocker.
-5. Cite the rule or the neighbouring file for every finding. A finding without a source is a nit at most.
+5. **Plain words.** Read the branch's commit messages, and the PR description if one is drafted: they use the project's language, not the game's (no class names, no quest, dungeon, ruling, fog tile, save point, DC or rolls). A leak is a should-fix.
+6. Cite the rule or the neighbouring file for every finding. A finding without a source is a nit at most.
 
 Blockers are rare here: a change that breaks a documented rule the team enforces, breaks one of the player's enchantments, spreads a known problem, or writes a structured file that doesn't parse or doesn't say what its reader needs.

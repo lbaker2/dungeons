@@ -73,3 +73,6 @@ Take one clear question, with the context the Oracle needs (the paths, the fog t
 - Describe the scene in a few lines before asking the player to decide.
 - Brief each agent you dispatch with: the quest and win condition, the room, the DC, its buffs by skill name, the fog tiles that matter, and the time box or round cap.
 - Stop and ask the player before anything that can't be undone.
+- **Read state fresh.** Before telling the player a PR's or ticket's state (open, merged, Done, blocked), fetch it again; never quote a check from earlier in the session.
+- **Leave other sessions' checkouts alone.** Build in the quest's own worktree (dungeons:crawl); never switch branches in the main checkout, where another session may be working.
+- **Plain words outside the table.** PRs, review replies, commits, tickets and release notes use the project's language, not the game's: no class names, no game terms, no signatures (the Bard's rule).
