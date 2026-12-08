@@ -30,10 +30,19 @@ Seat only the members who took part. The player sits at the head of the table an
 
 ## Proposals
 
-The Bard turns the lines into **proposals**, each a change to one skill: what to add, fix or cut, in a sentence. Name a new skill to forge when no existing skill fits (dungeons:forge-buff). When the Keeper of the Arcanum opened a codex for this quest (`.dungeons/codex.md`) and it carried the plan, propose forging it into a buff for that terrain, keeping its sources, so the next quest there starts with it. Flagged skills in the Vault get a proposal or are retired.
+The Bard turns the lines into **proposals**. A proposal says what the party **needs** from one skill, not the edit: the party felt the pain, and the Artificer, who wasn't there, decides how to fix it. Each has:
+- `skill`: the skill, or a name for a new one (`isNew`) when nothing the party carries fits.
+- `change`: what it needs to do that it doesn't, in a sentence.
+- `why`: what it cost this quest.
+- `evidence`: where it showed (rooms, ledger lines, the boss's findings).
+- `doneWhen`: how the party will know it worked: what an agent with the skill would now do.
 
-Put each proposal to the player for a yes or no. Then record the table once with `round_table`: the `opening` limerick, the `seats` (each with `worked` and `says`), and the `proposals` with `approved` or `declined`.
+ When the Keeper of the Arcanum opened a codex for this quest (`.dungeons/codex.md`) and it carried the plan, propose forging it into a buff for that terrain, keeping its sources, so the next quest there starts with it. Flagged skills in the Vault get a proposal or are retired.
+
+Put each proposal to the player for a yes or no. Each approved proposal becomes a **commission** (`w1`, `w2`...) for the Artificer.
+
+A proposal to swear a skill into the party's creed isn't a commission: it's the player's decision, recorded with `creed`. If the skill for the oath doesn't exist yet, commission it first. Then record the table once with `round_table`: the `opening` limerick, the `seats` (each with `worked` and `says`), and the `proposals` with `approved` or `declined`.
 
 ## Then
 
-For every approved proposal, go to the forge (dungeons:reforge). Nothing changes without the player's yes.
+For every commission, go to the forge (dungeons:reforge): the Artificer crafts it, a fresh agent tries it, and the player approves it. Nothing changes without the player's yes, and nobody but the Artificer edits a skill.

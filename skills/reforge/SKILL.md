@@ -1,23 +1,29 @@
 ---
 name: reforge
-description: The Forge of Dungeons & Deployments. Apply a change the Round Table approved to a skill's SKILL.md and record it, so the skill tempers to its next rank (+1, +2, Legendary) on its next won quest. Use after the Round Table approves a change.
+description: The Forge of Dungeons & Deployments. The Artificer crafts each commission the Round Table approved, a fresh agent tries the skill, the player approves the change, and the forge records it so the skill tempers to its next rank (+1, +2, Legendary) on its next won quest. Use after the Round Table approves a commission.
 ---
 
 # The Forge
 
-A reforge applies one approved change to one skill.
+The party names what it needs at the Round Table; the Artificer crafts it. One commission at a time:
 
-1. **Find the skill's file.** The repo's `.claude/skills/<name>/SKILL.md`, the player's `~/.claude/skills/<name>/SKILL.md`, or a plugin's. A skill in a plugin you don't own can't be edited in place: copy it into the repo's `.claude/skills/` as your own fork first, and say so to the player.
-2. **Make the change small and specific.** Add the missing technique, fix the misleading line, or cut what the party never used. Keep the skill short: a bloated buff wastes its slot.
-3. **Leave a mark.** Add one line under a `## Forged` heading at the bottom of the skill: the date and the change, in a sentence. That's the skill's own history.
-4. **Record it** with `forge`: the `name` and the `change`. For found loot, pass the `path` too, so its fingerprint follows your fork.
+1. **Send for the Artificer.** Dispatch **dungeons:artificer** with the commission id (`w1`) in the brief. The plugin hands it the commission: the need, why, the evidence and what done looks like. Don't edit the skill yourself, and don't tell the Artificer how: the commission is the what, the Artificer owns the how.
+2. **Read the report.** The Artificer brings back the change (the diff), and a **trial**: a scenario and what right looks like.
+3. **Run the trial.** Dispatch a fresh **general-purpose** agent with only this: "Load the skill `<name>` with the Skill tool. Then: `<scenario>`. Don't edit any files; say what you would do and why." Don't give it the commission, the quest or what right looks like.
+4. **Judge it** against what right looks like.
+   - **Passed**: go on.
+   - **Failed**: dispatch the Artificer again with the same commission id and the trial's answer. It gets three visits; after that the plugin sends the commission back to the player, to sharpen the need, skip the trial on their word, or withdraw it.
+5. **The player approves.** Show the change and the trial's answer. Only on their yes:
+6. **Record it** with `forge`: the `commission`, the `change`, `trial: "passed"` and a `trialNote`. For found loot, pass the `path` too, so its fingerprint follows your fork. A trial the player chose to skip goes as `trial: "skipped"` with their `skipReason`.
+
+To drop a commission nobody needs now, call `forge` with the `commission` and `withdraw`: the player's reason.
 
 ## Ranks
 
 | Rank | How |
 |---|---|
 | Common | Every skill starts here. |
-| +1, +2, +3 | Each reforge **tempers** the skill: it earns the next rank on its next won quest. |
+| +1, +2, +3 | Each forge **tempers** the skill: it earns the next rank on its next won quest. |
 | Legendary | +3 and attuned. |
 
-A reforge clears a flagged skill's failures, so it gets a fresh start; its old record stays in the ledger. A rank is only earned by winning with the reforged skill, never by forging alone.
+A forge clears a flagged skill's failures, so it gets a fresh start; its old record stays in the ledger. A rank is only earned by winning with the forged skill, never by forging alone.

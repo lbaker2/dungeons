@@ -6,7 +6,7 @@ argument-hint: "[what the buff should teach]"
 
 # Forge a buff
 
-A buff is an ordinary skill: a folder with a `SKILL.md`. The DM grants it by name for one dungeon, and the agent loads it with the Skill tool. Forge one for: $ARGUMENTS
+A buff is an ordinary skill: a folder with a `SKILL.md`. The DM grants it by name for one dungeon, and the agent loads it with the Skill tool. The Artificer crafts new buffs on a commission from the Round Table (dungeons:reforge); this is its reference for where they live and how they're written. Forge one for: $ARGUMENTS
 
 ## Where it lives
 

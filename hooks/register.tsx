@@ -6,6 +6,7 @@ import type {
   Campaign,
   CampaignMap,
   Circle,
+  Commission,
   Oath,
   Milestone,
   Edge,
@@ -41,6 +42,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { WORKSHOP, commissionBrief, commissionsFrom, commissionsNamed } from './artificer'
 import { CREED, binds, creedBrief, creedFor, creedOf, creedOption, whoLine } from './creed'
 import { PLAIN_OK, bodyFiles, leakNote, leaks, publishes, scannable } from './plain'
 import { type DungeonRoom, renderMapHtml, renderSharedMapPage } from './map-html'
@@ -992,17 +994,23 @@ export const register: Register = (on, options) => {
       title: 'Forge',
       isDeferred: false,
       description:
-        'Record that a skill was reforged: its SKILL.md was edited with a change the Round Table approved. ' +
-        'Edit the file first, then call this. The skill is tempering and earns its next rank (+1, +2…) on its next won quest. A flagged skill\'s failures are cleared to start fresh. ' +
-        'Reforging found loot makes it your own fork: its fingerprint is updated to the new file.',
+        'Record a forge: the Artificer (dungeons:artificer) crafted an open commission from the Round Table, the trial passed, and the player approved the change. ' +
+        'Only the Artificer edits skills, and only on a commission: name it in commission. A trial that failed goes back to the Artificer, never to the forge. ' +
+        'The skill is tempering and earns its next rank (+1, +2…) on its next won quest; a new skill starts its record. A flagged skill\'s failures are cleared to start fresh. ' +
+        'Reforging found loot makes it your own fork: its fingerprint is updated to the new file. To drop a commission nobody needs now, pass commission and withdraw with the player\'s reason.',
       inputSchema: {
         type: 'object',
         properties: {
-          name: { type: 'string' },
+          commission: { type: 'string', description: 'The commission crafted, such as w1.' },
+          name: { type: 'string', description: 'The skill, as the commission names it.' },
           change: { type: 'string', description: 'What changed in the skill, in one or two lines.' },
           path: { type: 'string', description: 'The SKILL.md that was edited, for found loot.' },
+          trial: { type: 'string', enum: ['passed', 'skipped'], description: 'The trial: a fresh agent loaded the skill on the Artificer\'s scenario and did what the commission needs (passed), or the player chose to skip it (skipped, with skipReason).' },
+          trialNote: { type: 'string', description: 'What the trial showed, in a line.' },
+          skipReason: { type: 'string', description: 'For a skipped trial: the player\'s reason.' },
+          withdraw: { type: 'string', description: 'Drop the commission instead of forging it: the player\'s reason.' },
         },
-        required: ['name', 'change'],
+        required: ['commission'],
       },
     })
 
@@ -1012,7 +1020,7 @@ export const register: Register = (on, options) => {
       isDeferred: false,
       description:
         'Record the Round Table held after a quest or a failed attempt. The Bard opens with a limerick toasting the quest\'s best moment; then each seat that took part (Fighter, Cleric, Paladin, Boss, Hermit, Bard) says one thing that worked and one thing that hurt; then the skill changes it proposes, with the player\'s decision on each. ' +
-        'Each line lands in the ledger and on the table. Forge the approved changes afterwards with the forge tool.',
+        'Each line lands in the ledger and on the table. A proposal names what the party needs from a skill and why, not the edit: each one the player approves becomes a commission (w1, w2...) for the Artificer (dungeons:artificer), who crafts it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1034,8 +1042,12 @@ export const register: Register = (on, options) => {
             items: {
               type: 'object',
               properties: {
-                skill: { type: 'string' },
-                change: { type: 'string' },
+                skill: { type: 'string', description: 'The skill, or the name for a new one.' },
+                change: { type: 'string', description: 'What the party needs from it that it doesn\'t do now, in a sentence. The need, not the edit: the Artificer decides how.' },
+                why: { type: 'string', description: 'Why: what it cost this quest.' },
+                evidence: { type: 'string', description: 'Where it showed: rooms, ledger lines, the boss\'s findings.' },
+                doneWhen: { type: 'string', description: 'How the party will know it worked: what an agent with the skill now does.' },
+                isNew: { type: 'boolean', description: 'A new skill, not a change to one.' },
                 status: { type: 'string', enum: ['proposed', 'approved', 'declined'] },
               },
               required: ['skill', 'change'],
@@ -2160,10 +2172,33 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__dungeons__forge' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
-    const name = str(a.name, 80)
-    const change = str(a.change, 300)
-    if (!name || !change) return { result: 'Name the skill and the change.' }
     const prog = await read($, progress)
+    const id = str(a.commission, 10).toLowerCase()
+    const open = (prog.commissions ?? []).filter(x => x.status === 'open')
+    const cm = (prog.commissions ?? []).find(x => x.id === id)
+    if (!cm) {
+      return {
+        result: open.length
+          ? `Forging is the Artificer's work on a commission. Open commissions: ${open.map(x => `${x.id} ${x.skill}`).join(', ')}. Name one.`
+          : 'Forging is the Artificer\'s work on a commission, and none is open. A skill change starts at the Round Table: the party names the need and why, the player approves, and the Artificer crafts it.',
+      }
+    }
+    if (cm.status !== 'open') return { result: `Commission ${cm.id} is already ${cm.status}.` }
+    const withdraw = str(a.withdraw, 300)
+    if (withdraw) {
+      await update($, progress, p => ({ ...p, commissions: (p.commissions ?? []).map(x => (x.id === cm.id ? { ...x, status: 'withdrawn' as const, note: withdraw } : x)) }))
+      await log($, 'Forge', 'forge', `commission ${cm.id} (${cm.skill}) withdrawn: ${withdraw}`)
+      return { result: `Commission ${cm.id} is withdrawn.` }
+    }
+    const name = str(a.name, 80) || cm.skill
+    const change = str(a.change, 300)
+    if (!change) return { result: 'Say what changed in the skill, in a line or two.' }
+    if (name !== cm.skill) return { result: `Commission ${cm.id} is for ${cm.skill}, not ${name}. Forge each skill on its own commission.` }
+    const trial = a.trial === 'passed' || a.trial === 'skipped' ? a.trial : ''
+    const skipReason = str(a.skipReason, 300)
+    if (!trial) return { result: `Every forge is tried before it's recorded: a fresh agent loads ${name} on the Artificer's scenario. Pass trial "passed" once it did what the commission needs. A failed trial goes back to the Artificer (${cm.rounds} of ${WORKSHOP.rounds} visits used).` }
+    if (trial === 'skipped' && !skipReason) return { result: 'Only the player skips the trial. Pass their reason in skipReason.' }
+    const trialNote = str(a.trialNote, 300)
     const sk = prog.skills.find(s => s.name === name) ?? { name, quests: 0, wins: 0, fails: 0 }
     if (sk.status === 'cursed') return { result: `${name} is cursed. Don't reforge a cursed item: remove it and find another.` }
     const path = str(a.path, 300) || sk.path || ''
@@ -2180,13 +2215,14 @@ export const register: Register = (on, options) => {
       }),
       roundTables: p.roundTables.map(t => ({
         ...t,
-        proposals: t.proposals.map(pr => (pr.skill === name && pr.status === 'approved' ? { ...pr, status: 'forged' as const } : pr)),
+        proposals: t.proposals.map(pr => (pr.commission === cm.id || (!pr.commission && pr.skill === name && pr.status === 'approved') ? { ...pr, status: 'forged' as const } : pr)),
       })),
+      commissions: (p.commissions ?? []).map(x => (x.id === cm.id ? { ...x, status: 'forged' as const, note: change } : x)),
     }))
     openPane($)
-    await log($, 'Forge', 'forge', `reforged **${name}**: ${change}`)
+    await log($, 'Artificer', 'forge', `${cm.isNew ? 'crafted' : 'reforged'} **${name}** on commission ${cm.id}: ${change} (trial ${trial === 'passed' ? `passed${trialNote ? `: ${trialNote}` : ''}` : `skipped on the player's word: ${skipReason}`})`)
     return {
-      result: `${name} is reforged and tempering. It earns its next rank on its next won quest${isLoot ? ', and is now your own fork of the found item' : ''}.`,
+      result: `${name} is ${cm.isNew ? 'crafted' : 'reforged'} and tempering. It earns its next rank on its next won quest${isLoot ? ', and is now your own fork of the found item' : ''}. Commission ${cm.id} is done.`,
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
@@ -2203,11 +2239,20 @@ export const register: Register = (on, options) => {
       .slice(0, 12)
     const proposals: Proposal[] = (Array.isArray(a.proposals) ? a.proposals : [])
       .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
-      .map(x => ({
-        skill: str(x.skill, 80),
-        change: str(x.change, 300),
-        status: (x.status === 'approved' ? 'approved' : x.status === 'declined' ? 'declined' : 'proposed') as Proposal['status'],
-      }))
+      .map(x => {
+        const why = str(x.why, WORKSHOP.why)
+        const evidence = str(x.evidence, WORKSHOP.evidence)
+        const doneWhen = str(x.doneWhen, WORKSHOP.doneWhen)
+        return {
+          skill: str(x.skill, 80),
+          change: str(x.change, 300),
+          status: (x.status === 'approved' ? 'approved' : x.status === 'declined' ? 'declined' : 'proposed') as Proposal['status'],
+          ...(why ? { why } : {}),
+          ...(evidence ? { evidence } : {}),
+          ...(doneWhen ? { doneWhen } : {}),
+          ...(x.isNew === true ? { isNew: true } : {}),
+        }
+      })
       .filter(x => x.skill && x.change)
       .slice(0, 12)
     const prog = await read($, progress)
@@ -2218,14 +2263,17 @@ export const register: Register = (on, options) => {
       .filter(Boolean)
       .slice(0, 6)
       .join('\n')
+    const quest = c?.quest ?? last?.quest ?? ''
+    // Every approved proposal becomes a commission for the Artificer.
+    const { proposals: numbered, added } = commissionsFrom(proposals, prog.commissions ?? [], quest, Date.now())
     const table: RoundTable = {
-      quest: c?.quest ?? last?.quest ?? '',
+      quest,
       outcome: last?.outcome ?? 'in progress',
       ...(opening ? { opening } : {}),
       seats,
-      proposals,
+      proposals: numbered,
     }
-    await update($, progress, p => ({ ...p, roundTables: [...p.roundTables, table].slice(-10) }))
+    await update($, progress, p => ({ ...p, roundTables: [...p.roundTables, table].slice(-10), commissions: [...(p.commissions ?? []), ...added].slice(-30) }))
     openPane($)
     await log($, 'Round Table', 'table', `convened after **${table.quest || 'the quest'}** (${table.outcome})`)
     if (opening) await log($, 'Bard', 'table', `raised a glass to open the Round Table:\n> ${opening.split('\n').join('\n> ')}`)
@@ -2233,8 +2281,8 @@ export const register: Register = (on, options) => {
       if (s.worked) await log($, s.seat, 'table', `at the Round Table, what worked: “${s.worked}”`)
       if (s.says) await log($, s.seat, 'table', `at the Round Table, what hurt: “${s.says}”`)
     }
-    for (const pr of proposals) await log($, 'Round Table', 'table', `${pr.status}: ${pr.skill}, ${pr.change}`)
-    const approved = proposals.filter(p => p.status === 'approved')
+    for (const pr of numbered) await log($, 'Round Table', 'table', `${pr.status}${pr.commission ? ` as commission ${pr.commission}` : ''}: ${pr.skill}, ${pr.change}${pr.why ? ` (why: ${pr.why})` : ''}`)
+    const approved = numbered.filter(p => p.status === 'approved')
     const open = proposals.filter(p => p.status === 'proposed')
     return {
       result: [
@@ -2243,8 +2291,9 @@ export const register: Register = (on, options) => {
         seats.some(x => !x.worked) ? `Seats with nothing that worked: ${seats.filter(x => !x.worked).map(x => x.seat).join(', ')}. Every seat names one win, even on a lost quest.` : '',
         open.length ? `Put these to the player for a yes or no: ${open.map(p => `${p.skill} (${p.change})`).join('; ')}.` : '',
         approved.length
-          ? `Approved: edit each skill's SKILL.md, then call forge for it: ${approved.map(p => p.skill).join(', ')}.`
+          ? `Commissioned for the Artificer: ${approved.map(p => `${p.commission} ${p.skill}`).join(', ')}. Go to the forge (dungeons:reforge): dispatch dungeons:artificer with the commission id. Don't edit the skills yourself.`
           : '',
+        added.some(x => !x.why || !x.doneWhen) ? `Commissions missing why or done-when: ${added.filter(x => !x.why || !x.doneWhen).map(x => x.id).join(', ')}. The Artificer crafts better from the reason and the test: ask the player for them.` : '',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -3335,6 +3384,26 @@ export const register: Register = (on, options) => {
       if (cls === 'arcanum' && cur?.codex) {
         extra.push(`## The codex so far\nThere is already a codex for this quest; add to it or correct it, and record the whole codex again.\n\n${codexBrief(cur.codex)}`)
       }
+      if (cls === 'artificer') {
+        const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
+        const mine = commissionsNamed(e.prompt, open)
+        if (mine.length === 0) {
+          await log($, 'Artificer', 'turn', 'stayed at the workbench: no commission named')
+          return {
+            deny: open.length
+              ? `The Artificer crafts one commission at a time: name it in the brief (${open.map(x => `${x.id} ${x.skill}`).join(', ')}).`
+              : 'The Artificer crafts commissions, and none is open. Skill changes start at the Round Table: the party names the need and why, and the player approves it.',
+          }
+        }
+        const spent = mine.filter(x => x.rounds >= WORKSHOP.rounds)
+        if (spent.length > 0) {
+          await log($, 'Artificer', 'turn', `set down ${spent.map(x => x.id).join(', ')}: ${WORKSHOP.rounds} visits without a passing trial`)
+          return { deny: `${spent.map(x => x.id).join(', ')} had ${WORKSHOP.rounds} visits without a passing trial. Bring it back to the player: sharpen the need, skip the trial on their word, or withdraw it (forge, withdraw).` }
+        }
+        const ids = new Set(mine.map(x => x.id))
+        await update($, progress, p => ({ ...p, commissions: (p.commissions ?? []).map(x => (ids.has(x.id) ? { ...x, rounds: x.rounds + 1 } : x)) }))
+        extra.push(commissionBrief(mine.map(x => ({ ...x, rounds: x.rounds + 1 }))))
+      }
       if (cls === 'archmage') {
         if (!ci || ci.skipped || ci.plans.length < 2) {
           await log($, 'Archmage', 'turn', 'was not disturbed: the Circle has fewer than two plans')
@@ -3949,10 +4018,15 @@ export const register: Register = (on, options) => {
                   <Text color={pr.status === 'forged' ? 'success' : pr.status === 'declined' ? 'error' : pr.status === 'approved' ? 'claude' : 'warning'}>
                     {pr.status === 'forged' ? '⚒ forged' : pr.status}
                   </Text>
-                  <Text> {pr.skill}</Text>
+                  <Text> {pr.commission ? `${pr.commission} ` : ''}{pr.skill}</Text>
                   <Text dimColor> {pr.change}</Text>
                 </Text>
               ))}
+              {(prog.commissions ?? []).filter(x => x.status === 'open').length > 0 && (
+                <Text wrap="truncate-end" dimColor>
+                  ⚒ at the Artificer's bench: {(prog.commissions ?? []).filter(x => x.status === 'open').map(x => `${x.id} ${x.skill}`).join(', ')}
+                </Text>
+              )}
             </Box>
           )}
 

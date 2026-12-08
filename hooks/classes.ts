@@ -171,6 +171,22 @@ export const SHEETS: Sheet[] = [
     base: [],
   },
   {
+    key: 'artificer',
+    name: 'The Artificer',
+    role: 'Skill crafter',
+    kind: 'npc',
+    stats: [8, 12, 14, 18, 14, 10],
+    abilities: [
+      { name: 'Read the Commission', text: 'The party names what it needs and why; the Artificer decides how.' },
+      { name: 'The Smallest Change', text: 'Meets the need with as few words as it takes, so the skill earns its slot.' },
+      { name: 'Craft Anew', text: 'Writes a new skill when nothing the party carries fits.' },
+      { name: 'The Proving', text: 'Every forge is tried by a fresh agent before it is recorded.' },
+    ],
+    signature: 'The party says what hurt; the Artificer makes sure it never hurts the same way twice.',
+    weakness: 'Crafts only what was commissioned: a need nobody named stays unmet.',
+    base: [],
+  },
+  {
     key: 'arcanum',
     name: 'The Keeper of the Arcanum',
     role: 'Librarian',

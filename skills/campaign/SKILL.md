@@ -47,7 +47,7 @@ The party has a level, kept per project. It caps how big a quest can be, which c
 
 ## The Round Table, the Forge and found loot
 
-After every quest, won or lost, hold the Round Table (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides. Approved changes go to the forge (dungeons:reforge), where skills earn ranks. Skills from outside the party are found loot: identify them before anyone equips one (dungeons:identify).
+After every quest, won or lost, hold the Round Table (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides. Each approved need becomes a commission for the Artificer, who crafts it at the forge (dungeons:reforge), where skills earn ranks. Skills from outside the party are found loot: identify them before anyone equips one (dungeons:identify).
 
 ## The Hermit
 

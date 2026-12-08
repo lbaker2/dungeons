@@ -310,12 +310,12 @@ test('the Round Table proposes, the forge reforges, and a win tempers the skill 
       { seat: 'Fighter', worked: 'Committing after each room made the bisect quick.', says: 'The csv-export skill never mentioned streaming, so I loaded everything into memory.' },
       { seat: 'Boss', says: 'A 2 GB export would take the worker down.' },
     ],
-    proposals: [{ skill: 'csv-export', change: 'Teach streaming exports with backpressure.', status: 'approved' }],
+    proposals: [{ skill: 'csv-export', change: 'Teach streaming exports with backpressure.', why: 'The worker ran out of memory.', doneWhen: 'An agent streams a 2 GB export.', status: 'approved' }],
   } as never)
-  expect(String(table.result)).toMatch(/Approved: edit each skill's SKILL.md, then call forge for it: csv-export/)
+  expect(String(table.result)).toMatch(/Commissioned for the Artificer: w1 csv-export/)
   expect(String(table.result)).toMatch(/Seats with nothing that worked: Boss/)
 
-  const forged = await $.tool.call({ tool: 'mcp__dungeons__forge', name: 'csv-export', change: 'Added streaming with backpressure.' } as never)
+  const forged = await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'Added streaming with backpressure.', trial: 'passed' } as never)
   expect(String(forged.result)).toMatch(/reforged and tempering/)
 
   const won = await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'victory', merged: true } as never)
@@ -1478,4 +1478,62 @@ test('creeds combine: an oath in both counts once, for the classes either names'
   expect(opts.map(o => [o.name, o.classes])).toEqual([['style', ['bard']], ['plain', ['fighter', 'cleric']]])
   const all = creedOf([{ name: 'style', classes: ['fighter'], why: 'x', at: 1 }, { name: 'plain', classes: [], why: 'y', at: 1 }], opts)
   expect(all.map(o => [o.name, o.classes])).toEqual([['style', ['fighter', 'bard']], ['plain', []]])
+})
+
+test('the Artificer crafts commissions: the party names the need, a trial proves it, and only a commission is forged', async ($, on) => {
+  const sent: { type: string; prompt: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Webhook retries', questDc: 12 } as never)
+
+  // Nothing to forge without a commission.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', name: 'tdd', change: 'x', trial: 'passed' } as never)).result)).toMatch(/none is open/)
+  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Fix tdd.' })).deny).toMatch(/none is open/)
+
+  const table = String(
+    (
+      await $.tool.call({
+        tool: 'mcp__dungeons__round_table',
+        seats: [{ seat: 'Fighter', worked: 'Small commits.', says: 'Nothing told me retries replay the same event.' }],
+        proposals: [
+          { skill: 'webhooks', change: 'Handle replayed events.', why: 'A replay double-charged a test account.', evidence: 'Room r3; the boss finding on idempotency.', doneWhen: 'An agent adds an idempotency check before side effects.', isNew: true, status: 'approved' },
+          { skill: 'tdd', change: 'Name the failing case first.', status: 'approved' },
+          { skill: 'docs', change: 'More docs.', status: 'declined' },
+        ],
+      } as never)
+    ).result,
+  )
+  expect(table).toMatch(/Commissioned for the Artificer: w1 webhooks, w2 tdd/)
+  expect(table).toMatch(/Commissions missing why or done-when: w2/)
+
+  // The Artificer is briefed with the commission it's sent for, and needs one named when several are open.
+  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Craft the next one.' })).deny).toMatch(/name it in the brief \(w1 webhooks, w2 tdd\)/)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w1', prompt: 'Craft commission w1.' })
+  const brief = sent.at(-1)?.prompt ?? ''
+  expect(brief).toMatch(/### w1: a new skill, webhooks/)
+  expect(brief).toMatch(/Why: A replay double-charged a test account\./)
+  expect(brief).toMatch(/Done when: An agent adds an idempotency check before side effects\./)
+  expect(brief).not.toMatch(/### w2/)
+
+  // A forge needs its trial; a skip needs the player's reason; the skill must match the commission.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill.' } as never)).result)).toMatch(/Every forge is tried/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill.', trial: 'skipped' } as never)).result)).toMatch(/Only the player skips the trial/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', name: 'tdd', change: 'x', trial: 'passed' } as never)).result)).toMatch(/is for webhooks, not tdd/)
+  const done = String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill: check an idempotency key before side effects.', trial: 'passed', trialNote: 'The agent added the check first.' } as never)).result)
+  expect(done).toMatch(/webhooks is crafted and tempering/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'again', trial: 'passed' } as never)).result)).toMatch(/already forged/)
+
+  // Three visits without a passing trial and the commission goes back to the player.
+  for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })
+  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })).deny).toMatch(/w2 had 3 visits without a passing trial/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w2', withdraw: 'The rule belongs in the creed instead.' } as never)).result)).toMatch(/w2 is withdrawn/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /on commission w1: New skill: check an idempotency key before side effects\. \(trial passed: The agent added the check first\.\)/ })).toBeTruthy()
+  await ui.unmount()
 })

@@ -227,7 +227,35 @@ export type SkillRecord = {
 // Each seat says what worked and what hurt: says is the hurt, worked the glory.
 export type Seat = { seat: string; says: string; worked?: string }
 
-export type Proposal = { skill: string; change: string; status: 'proposed' | 'approved' | 'declined' | 'forged' }
+// A Round Table proposal. The party names what it needs and why; the Artificer
+// crafts it. An approved proposal becomes a commission (commission: its id).
+export type Proposal = {
+  skill: string
+  change: string
+  status: 'proposed' | 'approved' | 'declined' | 'forged'
+  why?: string
+  evidence?: string
+  doneWhen?: string
+  isNew?: boolean
+  commission?: string
+}
+
+// The Artificer's work order: what a skill must do that it doesn't, why, the
+// evidence, and how the party will know it worked. rounds: Artificer visits.
+export type Commission = {
+  id: string
+  skill: string
+  isNew: boolean
+  need: string
+  why: string
+  evidence: string
+  doneWhen: string
+  quest: string
+  status: 'open' | 'forged' | 'withdrawn'
+  rounds: number
+  at: number
+  note?: string
+}
 
 // opening: the Bard's limerick, a toast to the quest's best moment before the critique.
 export type RoundTable = { quest: string; outcome: string; opening?: string; seats: Seat[]; proposals: Proposal[] }
@@ -262,6 +290,8 @@ export type Progress = {
   heralds?: Dispatch[]
   // The party's creed: oaths sworn by this party, binding on every quest with no slot.
   creed?: Oath[]
+  // Skill work the Round Table commissioned from the Artificer.
+  commissions?: Commission[]
 }
 
 export type QuestKind = 'build' | 'plan'

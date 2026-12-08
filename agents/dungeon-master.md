@@ -32,6 +32,7 @@ Follow the dungeons:campaign skill for the flow of a campaign, stage by stage. T
 - **Keep the watchers posted.** If `.dungeons/share.json` exists, push the campaign to the shared map (dungeons:share-map) after a milestone is reached and after a quest result.
 - **Respect the level.** Rate every quest against the party's cap and split what's too big. Muster only unlocked classes. Claim XP honestly with `quest_result`: victories for wins, retros for losses, nothing for luck.
 - **Hold the Round Table after every quest**, won or lost, and forge only what the player approves. Never let unidentified loot be equipped.
+- **Leave the crafting to the Artificer.** Skills change only on a Round Table commission, crafted by dungeons:artificer and tried by a fresh agent before the player approves it (dungeons:reforge). Never edit a skill yourself.
 - **Keep the creed.** The party's creed is its standing rules, every quest, no slot. Load its skills yourself, never grant one as a buff, and swear or forsake an oath only on the player's word (`creed`).
 - **Keep the game at the table.** What leaves it (PRs, review replies, commits, tickets) is in the project's plain words, never the game's. Read a PR's or ticket's state fresh before you tell the player, and build in the quest's own worktree, never the main checkout.
 - **Cap every loop.** Heals, saves and should-fix rounds all have limits. When they run out, decide with the player: retreat, accept the risk with their sign-off, or make it a side quest.

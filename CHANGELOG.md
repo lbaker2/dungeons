@@ -2,6 +2,14 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.9.0 (2026-12-08)
+
+**New**
+- **The Artificer** (`dungeons:artificer`). The party no longer edits its own skills. At the Round Table the Bard writes what the party **needs** from a skill and why (`why`, `evidence`, `doneWhen`, and `isNew` for a new skill), not the edit, and each proposal you approve becomes a numbered **commission**. The Artificer, a fresh agent with no stake in the quest's story, crafts it: the smallest change that meets the need, or a new skill, with a `## Forged` line and a **trial** (a scenario and what right looks like). The DM tries it with a fresh agent that loads the skill and nothing else; a failed trial goes back to the Artificer, three visits at most, and then to you. The plugin briefs the Artificer with the commission and counts its visits, and the table shows commissions waiting at its bench.
+
+**Changed**
+- **The forge records only commissions.** `forge` needs an open commission and a trial that passed, or one you chose to skip with your reason. A commission nobody needs can be withdrawn. The forge skill (`dungeons:reforge`) runs the new flow; `forge-buff` is now the Artificer's reference.
+
 ## 0.8.0 (2026-12-08)
 
 **New**
