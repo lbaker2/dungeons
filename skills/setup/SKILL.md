@@ -12,7 +12,7 @@ Check each item below without changing anything, then give the player one short 
 3. **Linear, for the war table.** Look for Linear tools in this session (names containing `linear`, such as `list_projects` or `get_project`). If there are none, the war table can't read the campaign. The fix: `claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly`, then `/mcp` to sign in. Quests still run without it, as side quests.
 4. **git.** Run `git rev-parse --is-inside-work-tree`. The Fighter's commits are the save points, so the project must be a git repository.
 5. **GitHub, for the return to town.** Run `gh auth status`. The Bard opens the pull request with `gh`. Without it, the Bard writes the PR description and the player opens the PR.
-6. **The ledger folder.** Mention that `.dungeons/` holds the ledger and the crystal ball's calibration file, and ask whether to commit it or add it to `.gitignore`. Don't change `.gitignore` without a yes.
+6. **The ledger folder.** Mention that `.dungeons/` holds the ledger, the crystal ball's calibration file and the project's house rules (`house-rules.md`, the project's own amendments to skills, which outlast plugin updates), and ask whether to commit it or add it to `.gitignore`. Don't change `.gitignore` without a yes.
 
 Never ask the player to paste a token into the chat. Tokens go into `claude plugin configure` or `/mcp`, never into a message.
 

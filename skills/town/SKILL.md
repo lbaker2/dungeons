@@ -14,9 +14,11 @@ description: The end of a Dungeons & Deployments quest. The Bard tells the tale 
 7. **Hold the Round Table** (dungeons:round-table): each seat says one thing, the Bard proposes skill changes, the player decides, and approved changes go to the forge (dungeons:reforge).
 8. **Forge keys.** Ask the party one question: did this quest learn or build something that makes a later milestone on the map easier? A module shaped for the next vertical, a pattern proven, a finding about how a system behaves. If so, forge a key with `keyring`: name the milestones it opens, the evidence (a commit, a file, a finding), and an honest bonus (+1 head start, +2 real shortcut, +3 the hard part is solved). Its bonus counts on every road and room behind those doors until they're all reached. No evidence, no key.
 9. **Keep what you learned.** Beyond skill changes, ask the player, in one question, which of these to keep:
-   - Lessons from the quest written into a skill, prompt or conventions file.
-   - The boss's findings turned into a standing saving throw (a new lens), so that class of bug is checked every time.
-   - An attuned buff the party needs on nearly every quest written into that class's base sheet (its agent file's `skills`), so it stops taking a slot.
-   - **Calibration**: compare the odds shown with what happened, from the ledger, and adjust the DC table if the dice were consistently off.
+   - Lessons from the quest written into a skill: a commission at the Round Table.
+   - The boss's findings turned into a standing saving throw (a new lens), so that class of bug is checked every time: a commission for a new skill.
+   - An attuned buff the party needs on nearly every quest: swear it into the party's creed (`creed`), so it stops taking a slot.
+   - **Calibration**: compare the odds shown with what happened, from the ledger and `.dungeons/calibration.jsonl`. If the dice were consistently off, commission a house rule for `dungeons:dice`, such as "lower the DC by 2 for rooms rated below 85%". It goes in the repository's house rules, never into the plugin's own skill files: those are replaced by every update.
+
+   Never edit a plugin's skill file (anything under the plugin's folder): it's lost on the next update. Changes to a plugin's skills are house rules (dungeons:reforge).
 
 The quest is complete when the PR is merged or handed to the player.

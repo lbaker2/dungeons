@@ -52,10 +52,11 @@ export function commissionsNamed(prompt: string, open: Commission[]): Commission
   return open.length === 1 ? open : []
 }
 
-export function commissionBrief(cs: Commission[]): string {
+export function commissionBrief(cs: Commission[], house = ''): string {
   return [
     '## Your commission',
     'The party named what it needs and why at the Round Table, and the player approved it. You craft it. You decide how; the party decided what.',
+    house ? `A skill from a plugin (a name like dungeons:dice) lives in a cache that every update replaces: change it in this repository's house rules instead, ${house}, under a "## <skill>" heading. The rules there load with the skill and win where the two disagree.` : '',
     ...cs.map(c =>
       [
         `### ${c.id}: ${c.isNew ? `a new skill, ${c.skill}` : c.skill}`,
@@ -69,5 +70,7 @@ export function commissionBrief(cs: Commission[]): string {
         .filter(Boolean)
         .join('\n'),
     ),
-  ].join('\n\n')
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }

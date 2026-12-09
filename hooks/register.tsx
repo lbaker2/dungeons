@@ -42,6 +42,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { HOUSE_FILE, houseBrief, houseNote, houseSections, rulesFor } from './house'
 import { WORKSHOP, commissionBrief, commissionsFrom, commissionsNamed } from './artificer'
 import { CREED, binds, creedBrief, creedFor, creedOf, creedOption, whoLine } from './creed'
 import { PLAIN_OK, bodyFiles, leakNote, leaks, publishes, scannable } from './plain'
@@ -104,6 +105,21 @@ const fileOf = (file: string) => `${campaignDir()}/${file}`
 // wherever a shell has wandered since (a worktree inside the project, say).
 const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
 const ORACLE_VISITS = 3
+// The skills each class preloads from its agent file: they load without a Skill
+// call, so their house rules go into the class's brief instead.
+const PRELOADS: Record<string, string[]> = {
+  archmage: ['dungeons:dice'],
+  artificer: ['dungeons:forge-buff'],
+  bard: ['dungeons:dice'],
+  boss: ['dungeons:dice'],
+  cleric: ['dungeons:dice'],
+  'dungeon-master': ['dungeons:dice', 'dungeons:campaign', 'dungeons:levels'],
+  fighter: ['dungeons:dice'],
+  paladin: ['dungeons:dice', 'dungeons:lens-warding', 'dungeons:lens-law'],
+  ranger: ['dungeons:dice'],
+  rogue: ['dungeons:dice'],
+  wizard: ['dungeons:dice'],
+}
 // The crystal ball's seer. Jev when the player set an endpoint and token; a
 // fallback agent otherwise. Set from the plugin's options at load.
 // Jev is called on TypeSafe's own API. The key comes from the option, or from
@@ -141,6 +157,27 @@ function loadoutBrief(c: Campaign, records: SkillRecord[]): string {
     ...(lines.length ? lines : ['- Nobody has been mustered yet.']),
   ].join('\n')
 }
+
+// What the plugin appends to a class's brief is a set of sections, each named by
+// its heading up to the first ':' or '('. In auto mode a refused dispatch comes
+// back with the hook's own output in it: a prompt that already holds one of
+// these is a re-issue, which gets only the sections it lacks, moves no counter
+// and writes no ledger line, so the call settles and can be approved.
+const briefKey = (section: string) => (section.split('\n')[0] ?? '').replace(/[:(].*$/, '').trim()
+const BRIEF_KEYS = [
+  "## The party's creed",
+  "## The party's loadout",
+  '## Enchantments on the blade',
+  '## The Circle of Wizards',
+  '## The codex',
+  '## Your commission',
+  "## The Circle's plans",
+  "## The Circle's failure trial",
+  '## House rules',
+  'Your room, and only this room',
+]
+const isReissue = (prompt: string) => BRIEF_KEYS.some(k => prompt.includes(k))
+const freshSections = (prompt: string, sections: string[]) => sections.filter(x => x && !prompt.includes(briefKey(x)))
 
 const ENCHANTMENT_BRIEF: Record<string, string> = {
   fighter: 'Build within them. If one turns out wrong or impossible, stop and report it rather than working around it: only the player can lift an enchantment.',
@@ -523,6 +560,27 @@ function lockMessage(cls: string, level: number, xp: number): string {
 // The party's creed: its own oaths and those in the plugin's options.
 async function creedNow($: EngineInterface): Promise<Oath[]> {
   return creedOf((await read($, progress)).creed, creedEverywhere)
+}
+
+// The repository's house rules file: at the root of its main checkout, so every
+// worktree and campaign shares it.
+const housePath = () => `${(partyHome || cwd).replace(/\/+$/, '')}/${HOUSE_FILE}`
+
+async function houseRules($: EngineInterface): Promise<Map<string, string>> {
+  for (const path of [housePath(), inProject(HOUSE_FILE)]) {
+    try {
+      const text = await $.fs.read(path)
+      if (typeof text === 'string') return houseSections(text)
+    } catch {
+      // No house rules here.
+    }
+  }
+  return new Map()
+}
+
+async function houseRulesBrief($: EngineInterface, cls: string): Promise<string> {
+  const skills = PRELOADS[cls] ?? []
+  return skills.length ? houseBrief(skills, await houseRules($), housePath()) : ''
 }
 
 // What the party carries right now, with each skill's record. An oath of the
@@ -3295,6 +3353,16 @@ export const register: Register = (on, options) => {
 
   // A class agent entering the dungeon. The Oracle answers only while the
   // quest has visits left.
+  // House rules follow a skill wherever it loads: the main session, a subagent,
+  // a plugin's skill or the player's own.
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.deny !== undefined || !e.skill) return r
+    const rules = rulesFor(e.skill, await houseRules($))
+    if (!rules) return r
+    return { ...r, context: [...(r.context ?? []), houseNote(e.skill, rules, housePath())] }
+  })
+
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const type = e.subagent_type ?? ''
     if (type.startsWith(`${PLUGIN}:`)) {
@@ -3312,6 +3380,9 @@ export const register: Register = (on, options) => {
           // carries a whole dungeon in its head.
           const named = /^\s*room:\s*([A-Za-z0-9_-]+)\s*$/im.exec(e.prompt)?.[1] ?? ''
           const room = cur.rooms.find(r => r.id === named)
+          // The same Fighter's dispatch re-issued with this hook's output: it already
+          // carries its room, so it passes as it is, and no attempt is recorded twice.
+          if (room && e.prompt.includes(`Your room, and only this room: ${room.id} `)) return next(e)
           if (!room) {
             await log($, 'Fighter', 'turn', 'was held at the door: the brief named no single room')
             return {
@@ -3337,15 +3408,17 @@ export const register: Register = (on, options) => {
             `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
           ].join('\n\n')
           await log($, 'Fighter', 'turn', `a fresh Fighter enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
-          const oath0 = creedBrief('fighter', await creedNow($))
-          const withRoom = { ...e, prompt: `${e.prompt}\n\n${oath0 ? `${oath0}\n\n` : ''}${brief}` }
           await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
           const lead0 = ENCHANTMENT_BRIEF[cls]
-          if (lead0 !== undefined && (cur.enchantments ?? []).length > 0) {
-            await log($, 'Fighter', 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
-            return next({ ...withRoom, prompt: `${withRoom.prompt}\n\n${enchantmentBrief(cur, lead0)}` })
-          }
-          return next(withRoom)
+          const charmed = lead0 !== undefined && (cur.enchantments ?? []).length > 0
+          if (charmed) await log($, 'Fighter', 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
+          const sections = freshSections(e.prompt, [
+            creedBrief('fighter', await creedNow($)),
+            await houseRulesBrief($, 'fighter'),
+            brief,
+            charmed && lead0 !== undefined ? enchantmentBrief(cur, lead0) : '',
+          ])
+          return next({ ...e, prompt: `${e.prompt}\n\n${sections.join('\n\n')}` })
         }
         if (cur && cur.stage === 'crawl' && !(cur.readiness?.ready ?? false)) {
           await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')
@@ -3355,23 +3428,28 @@ export const register: Register = (on, options) => {
           }
         }
       }
-      await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
+      const again = isReissue(e.prompt)
+      if (!again) await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
       // What the plugin hands over on its own: the player's enchantments to those
       // they bind, and the party's loadout to the Wizard who rates the odds.
       const cur = await read($, campaign)
       const extra: string[] = []
       const oath = creedBrief(cls, await creedNow($))
       if (oath) extra.push(oath)
+      const house = await houseRulesBrief($, cls)
+      if (house) extra.push(house)
       const lead = ENCHANTMENT_BRIEF[cls]
       if (cur && lead !== undefined && (cur.enchantments ?? []).length > 0) {
         extra.push(enchantmentBrief(cur, lead))
-        await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
+        if (!again) await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
       }
       let model: 'sonnet' | undefined
       const ci = cur?.circle ?? null
       if (cur && cls === 'wizard') {
         // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
-        if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
+        // A re-issued seat keeps its seat and its model.
+        if (e.prompt.includes('## The Circle of Wizards: seat')) model = 'sonnet'
+        else if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
           const seat = ci.seated + 1
           await update($, campaign, x => (x && x.circle ? { ...x, circle: { ...x.circle, seated: seat } } : x))
           extra.push(seatBrief(cur, seat, ci.size))
@@ -3384,7 +3462,7 @@ export const register: Register = (on, options) => {
       if (cls === 'arcanum' && cur?.codex) {
         extra.push(`## The codex so far\nThere is already a codex for this quest; add to it or correct it, and record the whole codex again.\n\n${codexBrief(cur.codex)}`)
       }
-      if (cls === 'artificer') {
+      if (cls === 'artificer' && !e.prompt.includes('## Your commission')) {
         const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
         const mine = commissionsNamed(e.prompt, open)
         if (mine.length === 0) {
@@ -3402,7 +3480,7 @@ export const register: Register = (on, options) => {
         }
         const ids = new Set(mine.map(x => x.id))
         await update($, progress, p => ({ ...p, commissions: (p.commissions ?? []).map(x => (ids.has(x.id) ? { ...x, rounds: x.rounds + 1 } : x)) }))
-        extra.push(commissionBrief(mine.map(x => ({ ...x, rounds: x.rounds + 1 }))))
+        extra.push(commissionBrief(mine.map(x => ({ ...x, rounds: x.rounds + 1 })), housePath()))
       }
       if (cls === 'archmage') {
         if (!ci || ci.skipped || ci.plans.length < 2) {
@@ -3420,9 +3498,10 @@ export const register: Register = (on, options) => {
         const t = trialBrief(ci)
         if (t) extra.push(t)
       }
-      if (extra.length > 0) {
-        await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
-        return next({ ...e, ...(model ? { model } : {}), prompt: `${e.prompt}\n\n${extra.join('\n\n')}` })
+      const fresh = freshSections(e.prompt, extra)
+      if (fresh.length > 0 || (model && e.model !== model)) {
+        if (!again) await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
+        return next({ ...e, ...(model ? { model } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
       }
     }
     if (type === `${PLUGIN}:oracle`) {

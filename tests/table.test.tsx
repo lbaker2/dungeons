@@ -1537,3 +1537,86 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
   expect(await ui.find({ type: 'Text', text: /on commission w1: New skill: check an idempotency key before side effects\. \(trial passed: The agent added the check first\.\)/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('a dispatch re-issued with the hook\'s own output settles: no section twice, no counter moved', async ($, on) => {
+  const sent: { type: string; prompt: string; model?: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt, model: e.model })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'swear', name: 'my-writing-style', why: 'Always.' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Leases', questDc: 15, stage: 'scout', party: [{ class: 'Wizard' }, { class: 'Fighter' }] } as never)
+  const send = (type: string, prompt: string, model?: string) => $.tool.call({ tool: 'Agent', subagent_type: `dungeons:${type}`, description: 'Go', prompt, ...(model ? { model } : {}) } as never)
+  const again = async (type: string) => {
+    const first = sent.at(-1)!
+    const r = await send(type, first.prompt, first.model)
+    expect(r.deny).toBeUndefined()
+    const second = sent.at(-1)!
+    expect(second.prompt).toBe(first.prompt)
+    expect(second.model).toBe(first.model)
+  }
+
+  // A plain Wizard: creed and loadout once each.
+  await send('wizard', 'Map the code.')
+  expect(sent.at(-1)!.prompt.match(/## The party's loadout/g)).toHaveLength(1)
+  await again('wizard')
+  await again('wizard')
+
+  // A Circle seat keeps its seat and model; the next Wizard gets seat 2, not 4.
+  await $.tool.call({ tool: 'mcp__dungeons__codex', topic: 'Leases', blueprint: 'Lease rows.', sources: [{ title: 'Docs', ref: 'https://example.com/docs', tier: 'canon' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'convene' } as never)
+  await send('wizard', 'Plan it.')
+  expect(sent.at(-1)!.prompt).toMatch(/seat 1 of 3/)
+  expect(sent.at(-1)!.model).toBe('sonnet')
+  await again('wizard')
+  await again('wizard')
+  await send('wizard', 'Plan it.')
+  expect(sent.at(-1)!.prompt).toMatch(/seat 2 of 3/)
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__circle' } as never)).result)).toMatch(/2 Wizards sent in/)
+
+  // The Artificer's visits don't move on a re-issue: five retries, never set down.
+  await $.tool.call({ tool: 'mcp__dungeons__round_table', seats: [{ seat: 'Fighter', says: 'x', worked: 'y' }], proposals: [{ skill: 'tdd', change: 'Name the case first.', why: 'w', doneWhen: 'd', status: 'approved' }] } as never)
+  await send('artificer', 'Craft w1.')
+  for (let i = 0; i < 5; i++) await again('artificer')
+
+  // A Fighter's room: one attempt recorded however often it's re-issued.
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip', reason: 'Test.' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Endpoint', dc: 8 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  await send('fighter', 'Room: r1\nBuild it.')
+  expect(sent.at(-1)!.prompt.match(/## The party's creed/g)).toHaveLength(1)
+  await again('fighter')
+  await again('fighter')
+  // A new dispatch into the same room is its second attempt, not its fourth.
+  await send('fighter', 'Room: r1\nTry again.')
+  expect(sent.at(-1)!.prompt).toMatch(/Attempt 2: the last one needed a retreat/)
+})
+
+test('house rules follow a skill wherever it loads, and agents get them for the skills they preload', async ($, on) => {
+  const house = '# House rules\n\n## dungeons:dice\n- Rooms rated below 85%: lower the DC by 2.\n\n## my-writing-style\n- No em dashes.\n'
+  on('fs.read', (_, e, next) => (String(e.path).endsWith('.dungeons/house-rules.md') ? { value: house } : next(e)))
+  on('tool.call', { tool: 'Skill' }, (_, e) => ({ result: { success: true, commandName: e.skill } }))
+  const sent: string[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push(e.prompt)
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const dice = await $.tool.call({ tool: 'Skill', skill: 'dungeons:dice' } as never)
+  expect(dice.context?.join('\n')).toMatch(/## House rules for dungeons:dice[\s\S]*house rules win[\s\S]*lower the DC by 2/)
+  const mine = await $.tool.call({ tool: 'Skill', skill: 'my-writing-style' } as never)
+  expect(mine.context?.join('\n')).toMatch(/No em dashes/)
+  const other = await $.tool.call({ tool: 'Skill', skill: 'dungeons:tavern' } as never)
+  expect(other.context ?? []).toHaveLength(0)
+
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing', questDc: 10, stage: 'scout' } as never)
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Plan', prompt: 'Plan it.' })
+  expect(sent.at(-1)).toMatch(/## House rules[\s\S]*### dungeons:dice\n- Rooms rated below 85%: lower the DC by 2\./)
+  expect(sent.at(-1)).not.toMatch(/No em dashes/)
+})

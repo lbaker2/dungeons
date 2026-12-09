@@ -2,6 +2,12 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.9.1 (2026-12-09)
+
+**Fixed**
+- **Auto mode can approve class dispatches** (#10). The Agent hook appended its sections again each time a refused dispatch was re-issued with the hook's own output, so the prompt never settled. A prompt that already holds the plugin's sections is now a re-issue: it gets only the sections it lacks, and moves no counter (the Circle seat, the Artificer's visits, a room's attempts, a class's turns) and writes no ledger line. A re-issued Circle seat keeps its seat and its Sonnet model.
+- **Project rules outlast plugin updates** (#9). New **house rules**: `.dungeons/house-rules.md` at the repository's root, a section per skill. Whenever a skill loads, the plugin hands over that skill's house rules right after it, and agents get them for the skills they preload. The Artificer writes changes to a plugin's own skills there instead of in the plugin's cache, and the town's calibration step commissions a house rule for `dungeons:dice` instead of editing the dice table. An attuned buff the party needs every quest now goes into the creed, not an agent file.
+
 ## 0.9.0 (2026-12-08)
 
 **New**

@@ -174,6 +174,17 @@ The Wizard and the Fighter both belong to the party, so their estimates share it
 - **Sonnet as fallback.** With no Jev, or when Jev doesn't answer, the DM dispatches `dungeons:crystal-ball`, an agent on `sonnet` that reads the specs and the code and gives its own number per room. Change `model:` in `agents/crystal-ball.md` to use another model.
 - **Clarity is earned.** After each room the DM records whether it was cleared on the first attempt. That scores the Wizard, the Fighter and the ball (Brier scores in the Vault tab), and every scored room is appended to `.dungeons/calibration.jsonl`, labelled data for training a classifier of your own later. The ball reads **cloudy** under 10 scored rooms, **hazy** after that, and **clear** at 30 once it's better calibrated than both the Wizard and the Fighter. Cloudy and hazy, it only advises. Clear, a room it reads below 50% goes back for a re-plan at the ready check.
 
+## House rules
+
+A plugin's skills live in a cache that every plugin update replaces, so a change written there is lost. A project's own amendments go in **house rules** instead: `.dungeons/house-rules.md` at the repository's root, a section per skill:
+
+```markdown
+## dungeons:dice
+- Rooms rated below 85%: lower the DC by 2. Don't rate a room above 85% without a test that proves it.
+```
+
+Whenever a skill loads, in the main session or any agent, the plugin hands over that skill's house rules right after it, and they win where the two disagree. Agents get the house rules for the skills they preload in their brief. The Artificer writes them when a commission changes a plugin's skill, and calibration from the town lands here; you can edit the file by hand too. It works for any skill, not just this plugin's.
+
 ## The creed
 
 Some rules aren't for one dungeon: how you write, how commits read, what a PR looks like. Those are the party's **creed**. Each oath is a skill, sworn once, and it binds every quest after with no buff slot: every agent it binds (the whole party, or the classes you name) is told to load it before it starts, and it counts as carried wherever a skill is checked, in modifiers, the ready check and the muster. It's credited on quest results like a buff, so an oath that keeps failing shows up flagged at the Round Table.

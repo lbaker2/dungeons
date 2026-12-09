@@ -14,7 +14,9 @@ The party names what it needs at the Round Table; the Artificer crafts it. One c
    - **Passed**: go on.
    - **Failed**: dispatch the Artificer again with the same commission id and the trial's answer. It gets three visits; after that the plugin sends the commission back to the player, to sharpen the need, skip the trial on their word, or withdraw it.
 5. **The player approves.** Show the change and the trial's answer. Only on their yes:
-6. **Record it** with `forge`: the `commission`, the `change`, `trial: "passed"` and a `trialNote`. For found loot, pass the `path` too, so its fingerprint follows your fork. A trial the player chose to skip goes as `trial: "skipped"` with their `skipReason`.
+6. **Record it** with `forge`: the `commission`, the `change`, `trial: "passed"` and a `trialNote`. For found loot, pass the `path` too, so its fingerprint follows your fork.
+
+**A plugin's own skills** (`dungeons:dice`, `dungeons:town`...) are never edited in place: the plugin's folder is a cache that every update replaces. The Artificer writes the change as **house rules** in `.dungeons/house-rules.md` at the repository's root, under the skill's name; the plugin hands them over every time the skill loads, and they win where the two disagree. The player can edit that file by hand too. A trial the player chose to skip goes as `trial: "skipped"` with their `skipReason`.
 
 To drop a commission nobody needs now, call `forge` with the `commission` and `withdraw`: the player's reason.
 
