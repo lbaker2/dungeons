@@ -6,6 +6,7 @@ import type {
   Campaign,
   CampaignMap,
   Circle,
+  Underway,
   Commission,
   Oath,
   Milestone,
@@ -93,7 +94,7 @@ const ledgerFileError = atom({ plugin: 'dungeons', key: 'ledgerFileError' } as c
 // The campaign this session plays. Several can share a repository: each has its
 // own quest, map, ledger and rolls, and they share the one party.
 const MAIN = 'main'
-const playing = atom({ plugin: 'dungeons', key: 'playing' } as const, { name: MAIN, others: [] as string[] })
+const playing = atom({ plugin: 'dungeons', key: 'playing' } as const, { name: MAIN, others: [] as string[] } as { name: string; others: string[]; slot?: string; session?: string; underway?: Underway[] })
 
 const PANE = 'dungeons-table'
 const PLUGIN = 'dungeons'
@@ -101,6 +102,8 @@ const TOOL = (name: string) => `mcp__${PLUGIN}__${name}`
 // A campaign's files: .dungeons/ for the main campaign, .dungeons/campaigns/<name>/ for another.
 const campaignDir = (name = active) => (name === MAIN ? '.dungeons' : `.dungeons/campaigns/${name}`)
 const fileOf = (file: string) => `${campaignDir()}/${file}`
+// A quest's own files (its ledger and codex) in its campaign's folder: ledger.md for the first, ledger-q2.md for a parallel one.
+const questFile = (file: string) => fileOf(slot ? file.replace(/(\.\w+)$/, `-${slot}$1`) : file)
 // The project's files are written under the folder the session started in, not
 // wherever a shell has wandered since (a worktree inside the project, say).
 const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
@@ -174,8 +177,15 @@ const BRIEF_KEYS = [
   "## The Circle's plans",
   "## The Circle's failure trial",
   '## House rules',
+  "## This quest's files",
   'Your room, and only this room',
 ]
+// A quest in a parallel slot keeps its own ledger and codex: the agents are told
+// where, since the skills name the first slot's files.
+const questFilesBrief = () =>
+  slot
+    ? `## This quest's files\nThis quest runs alongside others in the campaign, in slot ${slot}. Its ledger is ${questFile('ledger.md')} and its codex ${questFile('codex.md')}: read those wherever a skill says .dungeons/ledger.md or .dungeons/codex.md. Leave the other quests' files alone.`
+    : ''
 const isReissue = (prompt: string) => BRIEF_KEYS.some(k => prompt.includes(k))
 const freshSections = (prompt: string, sections: string[]) => sections.filter(x => x && !prompt.includes(briefKey(x)))
 
@@ -341,6 +351,12 @@ let loaded = false
 // read or wrote it: the base a save merges from, so two sessions saving to the
 // same key keep each other's changes.
 let active = MAIN
+// The quest slot this session plays in its campaign: '' for the first quest,
+// q2, q3... for quests other sessions run in parallel. me: this session's id.
+let slot = ''
+let me = ''
+// A holder that hasn't saved for this long has left its quest parked.
+const HOLD_MS = 30 * 60 * 1000
 // This repository is the game's own (the plugin's source), where its words are the project's language.
 let gameRepo = false
 const base = new Map<string, unknown>()
@@ -467,8 +483,69 @@ function storeKey(name: string, home = partyHome || cwd): string {
 
 // A campaign's own table (quest, rolls, ledger, map). The main campaign keeps
 // the keys older versions wrote, so a repository's first campaign needs no move.
-function tableKey(name: string, home = partyHome || cwd, which = active): string {
-  return which === MAIN ? `${name}:${home}` : `${name}:${home}#${which}`
+// A quest's own state (its campaign record, rolls and ledger) is keyed by its
+// slot too; the map is the campaign's.
+function tableKey(name: string, home = partyHome || cwd, which = active, s = slot): string {
+  const k = which === MAIN ? `${name}:${home}` : `${name}:${home}#${which}`
+  return s && name !== 'map' ? `${k}@${s}` : k
+}
+
+// The quest slots stored for the campaign this session plays.
+async function slotsOf($: EngineInterface): Promise<string[]> {
+  const k = tableKey('campaign', undefined, active, '')
+  const out = new Set([''])
+  for (const key of await $.store.keys()) if (key.startsWith(`${k}@`)) out.add(key.slice(k.length + 1))
+  return [...out].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : Number(a.slice(1)) - Number(b.slice(1))))
+}
+
+// A quest another session is playing right now: unfinished, and its holder saved recently.
+function heldElsewhere(c: Partial<Campaign> | null | undefined): boolean {
+  return !!c && !!c.quest && !c.completed && !!c.holder && c.holder.session !== me && Date.now() - c.holder.seen < HOLD_MS
+}
+
+// The campaign's quests other than this session's, for the table and the map.
+async function underwayOf($: EngineInterface): Promise<Underway[]> {
+  const out: Underway[] = []
+  for (const s of await slotsOf($)) {
+    if (s === slot) continue
+    const c = (await $.store.get(tableKey('campaign', undefined, active, s))) as Partial<Campaign> | null | undefined
+    if (!c || !c.quest || c.completed) continue
+    out.push({ slot: s, quest: c.quest, stage: c.stage ?? 'tavern', milestone: c.milestone ?? '', dc: c.questDc ?? 0, live: heldElsewhere(c) })
+  }
+  return out
+}
+
+// Take up a quest slot in this session: its campaign record, rolls and ledger
+// come from the store, and saves go there from now on.
+async function loadSlot($: EngineInterface, s: string): Promise<void> {
+  slot = s
+  const stored = await Promise.all([$.store.get(tableKey('campaign')), $.store.get(tableKey('rolls')), $.store.get(tableKey('ledger'))])
+  const [c, r, l] = scrub([...stored, undefined, undefined])
+  base.set(tableKey('campaign'), c ?? null)
+  base.set(tableKey('rolls'), r ?? [])
+  base.set(tableKey('ledger'), l ?? [])
+  await update($, campaign, () => (c && typeof c === 'object' ? { ...blankCampaign(), ...(c as Partial<Campaign>) } : null))
+  await update($, rolls, () => (Array.isArray(r) ? (r as Roll[]) : []))
+  const entries = Array.isArray(l) ? (l as LedgerEntry[]) : []
+  await update($, ledger, () => entries)
+  await update($, round, () => entries.reduce((n, x) => Math.max(n, x.round), 0))
+  await update($, paths, () => [])
+  const underway = await underwayOf($)
+  await update($, playing, p => ({ ...p, slot, session: me, underway }))
+}
+
+// A slot for a new quest when this one is held by another session: the first
+// empty or finished slot, else the next number. Parked quests are left alone.
+async function freeSlot($: EngineInterface): Promise<string> {
+  const slots = await slotsOf($)
+  for (const s of slots) {
+    if (s === slot) continue
+    const c = (await $.store.get(tableKey('campaign', undefined, active, s))) as Partial<Campaign> | null | undefined
+    if (!c || !c.quest || c.completed) return s
+  }
+  let n = 2
+  while (slots.includes(`q${n}`)) n++
+  return `q${n}`
 }
 
 const CAMPAIGN_NAME = /^[a-z0-9][a-z0-9-]{0,30}$/
@@ -478,9 +555,10 @@ async function campaignNames($: EngineInterface): Promise<string[]> {
   const prefix = `campaign:${partyHome || cwd}`
   const names = new Set<string>()
   for (const key of await $.store.keys()) {
-    if (key === prefix) names.add(MAIN)
-    else if (key.startsWith(`${prefix}#`)) names.add(key.slice(prefix.length + 1))
+    if (key === prefix || key.startsWith(`${prefix}@`)) names.add(MAIN)
+    else if (key.startsWith(`${prefix}#`)) names.add(key.slice(prefix.length + 1).split('@')[0] ?? '')
   }
+  names.delete('')
   return [...names].sort((a, b) => (a === MAIN ? -1 : b === MAIN ? 1 : a.localeCompare(b)))
 }
 
@@ -630,7 +708,9 @@ async function persist($: EngineInterface): Promise<void> {
     const pr = await read($, progress)
     const p = (await saveKey($, storeKey('progress'), pr)) as Partial<Progress>
     if (!sameValue(p, pr)) await update($, progress, () => ({ ...blankProgress(), ...p }))
-    const c = await read($, campaign)
+    // A quest underway carries its holder's mark, so other sessions leave it alone.
+    const held = await read($, campaign)
+    const c = held && held.quest && !held.completed ? { ...held, holder: { session: me, seen: Date.now() } } : held
     const cm = (await saveKey($, tableKey('campaign'), c)) as Campaign | null
     if (!sameValue(cm, c)) await update($, campaign, () => (cm ? { ...blankCampaign(), ...cm } : null))
     const r = await read($, rolls)
@@ -701,6 +781,8 @@ async function writeMapFile($: EngineInterface): Promise<void> {
           }
         : null,
     history: prog.history.filter(inThisCampaign).map(q => ({ ...q, loadout: [], retro: '' })),
+    // The campaign's other quests, run by other sessions, flagged at their milestones.
+    underway: ((await read($, playing)).underway ?? []).map(q => ({ name: q.quest, dc: q.dc, milestone: q.milestone, stage: q.stage })),
     level: { level: lvl.level, title: lvl.title, maxDc: lvl.maxDc },
     ladder: LEVELS.map(l => ({ level: l.level, maxDc: l.maxDc })),
     updated: await $.clock.now(),
@@ -735,7 +817,7 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
     lines.push(`- \`${entry.time}\` **${entry.actor}** · ${entry.text}`)
   }
   const text = `${lines.join('\n')}\n`
-  const path = inProject(fileOf('ledger.md'))
+  const path = inProject(questFile('ledger.md'))
   let failure = ''
   // One retry: a write can collide with another of this session's own (EBUSY).
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -751,7 +833,7 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
   if (failure && !was) {
     // The ledger still lives in the pane and the store; say once that the file is stale.
     await update($, ledgerFileError, () => cut(`${path}: ${failure}`, 200))
-    $.ui.toast(`dungeons: couldn't write ${fileOf('ledger.md')}, so the file is behind. The ledger on the table is current.`)
+    $.ui.toast(`dungeons: couldn't write ${questFile('ledger.md')}, so the file is behind. The ledger on the table is current.`)
   } else if (!failure && was) {
     await update($, ledgerFileError, () => null)
   }
@@ -833,8 +915,16 @@ export const register: Register = (on, options) => {
     loaded = false
     base.clear()
     partyHome = (await repoHome($, cwd)) || cwd
-    // A reload keeps the campaign this session chose; a new session starts on the main one.
-    active = (await read($, playing)).name || MAIN
+    // A reload keeps the campaign and quest this session chose; a new session starts on the main one.
+    const was = await read($, playing)
+    active = was.name || MAIN
+    try {
+      me = await $.session.id()
+    } catch {
+      me = ''
+    }
+    const reload = !!was.session && was.session === me
+    slot = reload ? (was.slot ?? '') : ''
     try {
       const manifest = await $.fs.read(`${partyHome}/.claude-plugin/plugin.json`)
       gameRepo = typeof manifest === 'string' && /"name"\s*:\s*"dungeons"/.test(manifest)
@@ -918,6 +1008,21 @@ export const register: Register = (on, options) => {
     if (movedFrom && loaded) {
       const lvl = levelOf((await read($, progress)).xp)
       await log($, 'DM', 'campaign', `found the party's record under ${movedFrom} and brought it here: level ${lvl.level}, ${(await read($, progress)).xp} XP`)
+    }
+    // Another session is playing this campaign's quest right now: this session
+    // takes its own slot, so the two quests run side by side.
+    try {
+      if (loaded && !reload && heldElsewhere(c as Partial<Campaign> | null)) {
+        const taken = (c as Partial<Campaign>).quest ?? ''
+        await loadSlot($, await freeSlot($))
+        await log($, 'DM', 'campaign', `another session is playing "${taken}" in this campaign, so this session takes its own quest slot (${slot})`)
+      } else {
+        await update($, playing, p => ({ ...p, slot, session: me }))
+        const underway = await underwayOf($)
+        await update($, playing, p => ({ ...p, underway }))
+      }
+    } catch {
+      // The other quests are a convenience.
     }
 
     await $.command.register({
@@ -1230,6 +1335,24 @@ export const register: Register = (on, options) => {
         required: ['failure'],
       },
     }
+
+    await $.tool.register({
+      name: 'quests',
+      title: 'Quests in parallel',
+      isDeferred: false,
+      description:
+        'A campaign can run several quests at once, each in its own session (a terminal each). Each quest has its own slot (q1, q2...) with its own table, rolls and ledger; the campaign map and the party are shared. ' +
+        'A session that starts while another session is playing the campaign\'s quest takes a slot of its own on its own, and a new quest never lands on a slot another session holds. ' +
+        'Call with no fields to list the campaign\'s quests and who holds each. Pass take with a slot to play a parked quest in this session (one whose session ended or went quiet). ' +
+        'A quest another session saved in the last half hour is refused unless the player says to take it over: pass force with their reason.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          take: { type: 'string', description: 'The slot to play in this session, such as q2.' },
+          force: { type: 'string', description: "Take a quest another session is still playing: the player's reason." },
+        },
+      },
+    })
 
     await $.tool.register({
       name: 'creed',
@@ -1810,6 +1933,20 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__dungeons__campaign_update' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
     const actor = titleCase(classKey(str(a.actor, 40) || 'DM'))
+    // A new quest never lands on one another session is playing: if that session
+    // took this slot meanwhile, this session moves to a slot of its own first.
+    const asked = str(a.quest, 160)
+    if (asked && loaded && asked !== ((await read($, campaign))?.quest ?? '')) {
+      try {
+        const stored = (await $.store.get(tableKey('campaign'))) as Partial<Campaign> | null | undefined
+        if (heldElsewhere(stored) && stored?.quest !== asked) {
+          await loadSlot($, await freeSlot($))
+          await log($, 'DM', 'campaign', `another session took up "${stored?.quest}" in this slot, so this quest gets its own (${slot})`)
+        }
+      } catch {
+        // The store couldn't be read: carry on in this slot.
+      }
+    }
     const before = (await read($, campaign)) ?? blankCampaign()
     const c: Campaign = { ...before, fog: [...before.fog], party: [...before.party] }
     const notes: string[] = []
@@ -2627,6 +2764,42 @@ export const register: Register = (on, options) => {
 
   // --- The short rest: a regroup between rooms ---------------------------------
 
+  // --- Quests in parallel: a slot per quest, one session each -----------------
+
+  on('tool.run', { tool: 'mcp__dungeons__quests' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const label = (s: string) => s || 'q1'
+    const want = str(a.take, 10).toLowerCase()
+    const describe = async () => {
+      const mine = await read($, campaign)
+      const others = await underwayOf($)
+      await update($, playing, p => ({ ...p, underway: others }))
+      return [
+        `This session plays ${label(slot)} in "${active}": ${mine && mine.quest && !mine.completed ? `${mine.quest} (${mine.stage})` : 'no quest yet'}.`,
+        others.length ? 'Also in this campaign:' : 'No other quest is underway in this campaign.',
+        ...others.map(q => `- ${label(q.slot)}: ${q.quest} (${q.stage}${q.milestone ? `, toward ${q.milestone}` : ''}), ${q.live ? 'another session is playing it' : 'parked: its session ended or went quiet'}`),
+      ].join('\n')
+    }
+    if (!want) return { result: await describe() }
+    const target = want === 'q1' ? '' : want
+    if (!/^(q\d{1,3})?$/.test(target)) return { result: `"${want}" isn't a quest slot. Slots are q1, q2...` }
+    if (target === slot) return { result: `This session already plays ${label(slot)}.` }
+    if (!loaded) return { result: "The party's record couldn't be read at the start of this session, so switching quests would risk it. Start a new session." }
+    const stored = (await $.store.get(tableKey('campaign', undefined, active, target))) as Partial<Campaign> | null | undefined
+    const force = str(a.force, 200)
+    if (heldElsewhere(stored) && !force) {
+      return { result: `${label(target)} (${stored?.quest}) is being played in another session, saved in the last half hour. Two sessions on one quest would fight over its rooms. Take it only if the player says that session is gone: pass force with their reason.` }
+    }
+    const from = slot
+    await persist($)
+    await loadSlot($, target)
+    await log($, 'DM', 'campaign', `takes up quest ${label(target)}${stored?.quest ? ` "${stored.quest}"` : ''} in this session (from ${label(from)})${force ? `, on the player's word: ${force}` : ''}`)
+    await persist($)
+    await writeLedgerFile($)
+    openPane($)
+    return { result: `${await describe()}\nIts ledger is ${questFile('ledger.md')}.` }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   // --- The creed: standing rules, every quest, no slot -----------------------
 
   on('tool.run', { tool: 'mcp__dungeons__creed' }, async ($, e) => {
@@ -2710,7 +2883,9 @@ export const register: Register = (on, options) => {
     // Save the campaign being left, then take up the other one from the store.
     await persist($)
     const known = (await campaignNames($)).includes(wanted)
+    const fromSlot = slot
     active = wanted
+    slot = ''
     let stored: unknown[]
     try {
       stored = await Promise.all([
@@ -2721,6 +2896,7 @@ export const register: Register = (on, options) => {
       ])
     } catch {
       active = from
+      slot = fromSlot
       return { result: `The campaign "${wanted}" couldn't be read, so this session stays on "${from}".` }
     }
     const [c, r, l, mp] = scrub(stored)
@@ -2737,7 +2913,10 @@ export const register: Register = (on, options) => {
     await update($, paths, () => [])
     await update($, mapFocus, () => null)
     const names = await campaignNames($)
-    await update($, playing, () => ({ name: active, others: [...new Set([...names, from])].filter(n => n !== active) }))
+    await update($, playing, p => ({ ...p, name: active, others: [...new Set([...names, from])].filter(n => n !== active), slot, session: me }))
+    // Its first quest is being played in another session: this one takes a slot of its own.
+    if (heldElsewhere(c as Partial<Campaign> | null)) await loadSlot($, await freeSlot($))
+    else await update($, playing, p => ({ ...p, slot }))
     await log($, 'DM', 'campaign', known ? `takes up the campaign "${active}" (from "${from}")` : `starts the campaign "${active}" (from "${from}")`)
     await persist($)
     await writeLedgerFile($)
@@ -2768,13 +2947,13 @@ export const register: Register = (on, options) => {
     const tiers = (['canon', 'field', 'hint'] as const).map(t => `${codex.sources.filter(s => s.tier === t).length} ${t}`).join(', ')
     await log($, 'Keeper', 'campaign', `📜 opens the Arcanum on ${codex.topic}: ${codex.pitfalls.length} pitfall${codex.pitfalls.length === 1 ? '' : 's'} from ${codex.sources.length} source${codex.sources.length === 1 ? '' : 's'} (${tiers})${codex.gaps ? `; not found: ${cut(codex.gaps, 120)}` : ''}`)
     try {
-      await $.fs.write(inProject(fileOf('codex.md')), `# The codex: ${codex.topic}\n\n${codexBrief(codex).split('\n').slice(2).join('\n')}\n`)
+      await $.fs.write(inProject(questFile('codex.md')), `# The codex: ${codex.topic}\n\n${codexBrief(codex).split('\n').slice(2).join('\n')}\n`)
     } catch {
       // The codex lives on the table and in every brief; the file is a convenience.
     }
     return {
       result: [
-        `The codex is recorded and written to ${fileOf('codex.md')}. Every Wizard and the Archmage get it in their brief.`,
+        `The codex is recorded and written to ${questFile('codex.md')}. Every Wizard and the Archmage get it in their brief.`,
         `Show the player the blueprint and the pitfalls in a few lines, with the sources by tier${codex.sources.every(s => s.tier === 'hint') ? ', and say plainly that every source is a hint: nothing canon or field-tested backs this yet' : ''}.`,
         c.circle && !c.circle.ruling && !c.circle.skipped ? '' : `Then convene the Circle (circle, action "convene")${c.questDc >= CIRCLE.minDc ? '' : ' if the quest is risky, or have the Wizard scry the paths from the codex'}.`,
       ]
@@ -3413,6 +3592,7 @@ export const register: Register = (on, options) => {
           const charmed = lead0 !== undefined && (cur.enchantments ?? []).length > 0
           if (charmed) await log($, 'Fighter', 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
           const sections = freshSections(e.prompt, [
+            questFilesBrief(),
             creedBrief('fighter', await creedNow($)),
             await houseRulesBrief($, 'fighter'),
             brief,
@@ -3434,6 +3614,8 @@ export const register: Register = (on, options) => {
       // they bind, and the party's loadout to the Wizard who rates the odds.
       const cur = await read($, campaign)
       const extra: string[] = []
+      const files = questFilesBrief()
+      if (files) extra.push(files)
       const oath = creedBrief(cls, await creedNow($))
       if (oath) extra.push(oath)
       const house = await houseRulesBrief($, cls)
@@ -4143,7 +4325,7 @@ export const register: Register = (on, options) => {
           {tabs}
           {shown.length === 0 && (
             <Text dimColor>
-              Nothing recorded yet. Every turn, roll, stage change and commit lands here, and in {fileOf('ledger.md')}.
+              Nothing recorded yet. Every turn, roll, stage change and commit lands here, and in {questFile('ledger.md')}.
             </Text>
           )}
           <Box flexDirection="column">
@@ -4163,10 +4345,10 @@ export const register: Register = (on, options) => {
           </Box>
           {fileError ? (
             <Text color="warning" wrap="wrap">
-              ⚠ {fileOf('ledger.md')} stopped updating ({fileError}). The ledger here is current.
+              ⚠ {questFile('ledger.md')} stopped updating ({fileError}). The ledger here is current.
             </Text>
           ) : (
-            <Text dimColor>Also written to {fileOf('ledger.md')}</Text>
+            <Text dimColor>Also written to {questFile('ledger.md')}</Text>
           )}
         </Box>
       )
@@ -4196,6 +4378,16 @@ export const register: Register = (on, options) => {
           <Text wrap="truncate-end">
             <Text bold>⚑ {play.name}</Text>
             {play.others.length > 0 && <Text dimColor> · also in this repo: {play.others.join(', ')}</Text>}
+          </Text>
+        )}
+
+        {/* Quests in parallel */}
+        {(play.underway ?? []).length > 0 && (
+          <Text wrap="truncate-end">
+            <Text bold>⚔ {play.slot || 'q1'}</Text>
+            <Text dimColor>
+              {' '}· also underway: {(play.underway ?? []).map(q => `${q.slot || 'q1'} ${q.quest} (${q.stage}${q.live ? '' : ', parked'})`).join(' · ')}
+            </Text>
           </Text>
         )}
 

@@ -2,6 +2,14 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.10.0 (2026-12-09)
+
+**New**
+- **Quests in parallel.** A campaign can run several quests at once, one per session. Each quest has its own slot (q1, q2...) with its own table, rolls and ledger (`.dungeons/ledger-q2.md`, and its own codex); the campaign map and the party are shared, and saves merge across sessions. A quest carries its session's mark whenever it saves: a session that starts while another session is playing the campaign's quest (saved in the last half hour) takes a slot of its own, and a new quest never lands on a slot another session holds, even when both start at once. The table shows the other quests underway, and the map flags them at their milestones. The new `quests` tool lists them and takes up a parked one, whose session ended; taking one another session is still playing needs the player's word. Agents on a parallel quest are told its own ledger and codex.
+
+**Fixed**
+- The plain-words check reads only what a command actually publishes: each publishing command as it runs (at the start of a line or after `&&`, `||` or `;`) and its own heredoc. A branch name in a `git push` after a commit, or a script that only mentions `gh pr create`, no longer trips it.
+
 ## 0.9.1 (2026-12-09)
 
 **Fixed**

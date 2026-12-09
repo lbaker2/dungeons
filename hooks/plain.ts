@@ -23,21 +23,47 @@ const TERMS: { pattern: RegExp; plain: string }[] = [
   { pattern: /\b(Bardic|Lens of (Law|Warding|Clarity)|Circle of Wizards|the Arcanum)\b/, plain: 'name the review or the step plainly' },
 ]
 
-// Commands that publish text people outside the game read.
+// Commands that publish text people outside the game read, as a command runs:
+// at the start of a line or after &&, || or ;, after any VAR=value prefixes.
+// The same words inside a script, a string or another command's heredoc
+// publish nothing.
+const LEAD = String.raw`^\s*(?:\w+=\S*\s+)*`
 const PUBLISHES = [
-  /\bgh\s+pr\s+(create|edit|comment|review|merge)\b/,
-  /\bgh\s+issue\s+(create|edit|comment)\b/,
-  /\bgh\s+release\s+(create|edit)\b/,
-  /\bgh\s+api\b.*\b(comments|replies|reviews|issues|pulls|releases)\b/,
-  /\bgit\s+commit\b/,
-  /\bgit\s+tag\b.*\s-(m|a)\b/,
+  new RegExp(`${LEAD}gh\\s+pr\\s+(create|edit|comment|review|merge)\\b`),
+  new RegExp(`${LEAD}gh\\s+issue\\s+(create|edit|comment)\\b`),
+  new RegExp(`${LEAD}gh\\s+release\\s+(create|edit)\\b`),
+  new RegExp(`${LEAD}gh\\s+api\\b.*\\b(comments|replies|reviews|issues|pulls|releases)\\b`),
+  new RegExp(`${LEAD}git\\s+commit\\b`),
+  new RegExp(`${LEAD}git\\s+tag\\b.*\\s-(m|a)\\b`),
 ]
 
 // The player says the word is the project's own: the command carries it through.
 export const PLAIN_OK = 'DUNGEONS_PLAIN_OK=1'
 
+// The text a command publishes: each publishing command in it, with its own
+// heredoc (a commit message fed on stdin). A branch name in the git push after
+// a commit, or a script that only mentions these commands, publishes nothing.
+export function publishingText(command: string): string {
+  const lines = command.split('\n')
+  const out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    for (const part of (lines[i] ?? '').split(/&&|\|\||;/)) {
+      if (!PUBLISHES.some(p => p.test(part))) continue
+      out.push(part)
+      const doc = /<<-?\s*['"]?(\w+)['"]?/.exec(part)?.[1]
+      if (doc) {
+        let j = i + 1
+        while (j < lines.length && (lines[j] ?? '').trim() !== doc) out.push(lines[j++] ?? '')
+        i = j
+        break
+      }
+    }
+  }
+  return out.join('\n')
+}
+
 export function publishes(command: string): boolean {
-  return PUBLISHES.some(p => p.test(command))
+  return publishingText(command) !== ''
 }
 
 // Files a command takes its text from: --body-file, -F/--file, body=@file.
@@ -53,10 +79,10 @@ export function bodyFiles(command: string): string[] {
   return [...new Set(out)]
 }
 
-// The words of a command, without paths and links (a .dungeons/ path or this
-// repository's URL isn't prose).
+// The words a command publishes, without paths and links (a .dungeons/ path
+// or this repository's URL isn't prose).
 export function scannable(command: string): string {
-  return command.replace(/\S*(\/|https?:)\S*/g, ' ')
+  return publishingText(command).replace(/\S*(\/|https?:)\S*/g, ' ')
 }
 
 export type Leak = { word: string; plain: string; context: string }

@@ -15,6 +15,8 @@ export type MapPageData = {
     rooms?: DungeonRoom[]
     retreats?: number
   } | null
+  // The campaign's other quests underway, played by other sessions.
+  underway?: { name: string; dc: number; milestone: string; stage: string }[]
   history: QuestRecord[]
   level: { level: number; title: string; maxDc: number }
   // The ladder, to say which level a road too hard for the party needs.
@@ -520,6 +522,7 @@ const TEMPLATE = String.raw`<!doctype html>
   function msDetail(ms, reached) {
     var h = '', quests = D.history.filter(function (q) { return q.milestone === ms.id; });
     if (D.quest && D.quest.milestone === ms.id) h += '<div class="label">Quest underway</div><div class="quest">' + esc(D.quest.name) + (D.quest.dc ? ' · DC ' + D.quest.dc : '') + (D.quest.stage ? ' · ' + esc(D.quest.stage) : '') + '</div>';
+    (D.underway || []).filter(function (q) { return q.milestone === ms.id; }).forEach(function (q) { h += '<div class="label">Also underway, in another session</div><div class="quest">' + esc(q.name) + (q.dc ? ' · DC ' + q.dc : '') + (q.stage ? ' · ' + esc(q.stage) : '') + '</div>'; });
     if (ms.check) h += '<div class="label">Won when</div><div class="text">' + esc(ms.check) + '</div>';
     var risk = riskOf(ms);
     if (!reached && risk.needs !== null) h += '<div class="text" style="color:#e07a6a">⚠ Even the easiest road here is DC ' + risk.easiest + '. A level ' + D.level.level + ' party takes quests up to DC ' + D.level.maxDc + ': level ' + risk.needs + ' first, or split it smaller.</div>';
@@ -689,7 +692,7 @@ const TEMPLATE = String.raw`<!doctype html>
       var m = st.m, reached = m.status === 'reached', isNext = hd.state === 'frontier' && hd.next && m.id === hd.next.id;
       var risk = riskOf(m), alive = bossesAt(m.id).filter(function (x) { return x.status === 'alive'; }).length, beaten = bossesAt(m.id).length - alive;
       var keyB = reached ? 0 : keysFor(m.id).reduce(function (t3, x) { return t3 + x.bonus; }, 0);
-      var underway = D.quest && D.quest.milestone === m.id;
+      var underway = (D.quest && D.quest.milestone === m.id) || (D.underway || []).some(function (q) { return q.milestone === m.id; });
       var g = el('g', { class: 'site' + (focusMs === m.id ? ' sel' : ''), transform: 'translate(' + st.x.toFixed(1) + ' ' + st.y.toFixed(1) + ')', tabindex: '0', role: 'button', 'aria-label': (m.lore || m.name) + (reached ? ', reached' : isNext ? ', the party is here' : '') }, sv);
       g.setAttribute('data-ms', m.id);
       el('circle', { class: 'halo', r: 26, fill: 'none', stroke: '#e8c46a', 'stroke-width': '1.6', opacity: 0 }, g);

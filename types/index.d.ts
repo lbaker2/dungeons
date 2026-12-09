@@ -52,7 +52,13 @@ export type Campaign = {
   circle?: Circle | null
   // The Keeper of the Arcanum's codex: how this is built elsewhere and where it breaks, with sources.
   codex?: Codex | null
+  // The session playing this quest, and when it last saved: another session
+  // leaves a quest alone while its holder has saved recently.
+  holder?: { session: string; seen: number } | null
 }
+
+// A quest in this campaign other than the one this session plays.
+export type Underway = { slot: string; quest: string; stage: string; milestone: string; dc: number; live: boolean }
 
 // canon: official docs, specs, the system's maintainers, our own code. field: well-known
 // engineering write-ups, books, talks and postmortems from named teams. hint: a blog post
@@ -353,8 +359,10 @@ declare module 'claude-code' {
       mapFocus: string | null
       // Why .dungeons/ledger.md stopped updating, or null while it's current.
       ledgerFileError: string | null
-      // The campaign this session plays, and the repository's other campaigns.
-      playing: { name: string; others: string[] }
+      // The campaign this session plays, the repository's other campaigns, the
+      // quest slot this session holds in it ('' for the first), this session's
+      // id, and the campaign's other quests.
+      playing: { name: string; others: string[]; slot?: string; session?: string; underway?: Underway[] }
       map: Shaped<CampaignMap | null>
     }
   }

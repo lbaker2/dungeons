@@ -67,6 +67,10 @@ After every quest, won or lost, hold the Round Table (dungeons:round-table): eac
 
 Take one clear question, with the context the Oracle needs (the paths, the fog tile ids, what failed). The Oracle grants one boon: **Advantage** on a path or room (roll it with `edge: "advantage"`), a **Revelation** about one fog tile (record it with `campaign_update`), or a one-line **Answer**. Read the prophecy to the player word for word. It lands in the ledger on its own.
 
+## Quests in parallel
+
+A campaign can run several quests at once, each in its own session: the player opens another terminal and starts the campaign there. A session that starts while another is playing the campaign's quest takes a slot of its own (q2, q3...), with its own table, rolls and ledger (`.dungeons/ledger-q2.md`); the map and the party are shared, and the table shows what else is underway. Each quest builds in its own worktree (dungeons:crawl). Two quests aimed at the same milestone both show on the map; say so to the player before they collide. To pick up a quest whose session ended, call `quests` with `take`.
+
 ## At every stage
 
 - **Keep the creed.** If the party has a creed (the table shows it; read it with `creed`), load each oath's skill yourself at the start: you write to the player and to the repository too. The plugin tells every agent the creed binds to load it.

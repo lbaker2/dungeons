@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { merge3 } from '../hooks/merge'
-import { bodyFiles, leaks, scannable } from '../hooks/plain'
+import { bodyFiles, leaks, publishes, scannable } from '../hooks/plain'
 import { creedOf, creedOption } from '../hooks/creed'
 
 const PANE = {
@@ -1410,6 +1410,11 @@ test('the plain-words check finds body files and ignores paths and links', () =>
   expect(bodyFiles(`gh api repos/o/r/pulls/3/comments/9/replies -F body=@reply.md`)).toEqual(['reply.md'])
   expect(leaks(scannable(`gh api repos/lbaker2/dungeons/pulls/3 --body-file .dungeons/quest.md -f body="Fixed."`))).toEqual([])
   expect(leaks('A player on the roster; the third party API.')).toEqual([])
+  // Only what actually publishes counts: not a branch name pushed after a commit, nor a script that mentions the commands.
+  expect(leaks(scannable(`git commit -m "Run work in parallel" && git push -u origin parallel-quests`))).toEqual([])
+  expect(leaks(scannable(`git push origin main; gh pr create --title "x" --body "The Fighter did it"`)).map(l => l.word)).toEqual(['Fighter'])
+  expect(publishes(`python3 - <<'PY'\ns = "gh pr create --body 'the Fighter'"\nPY`)).toBe(false)
+  expect(leaks(scannable(`git commit -F - <<'EOF'\nAdd the Fighter's room\n\nCo-Authored-By: x\nEOF\ngit push origin side-quests`)).map(l => l.word)).toEqual(['Fighter'])
   expect(leaks('Resolved in the crawl after the boss fight.').map(l => l.word)).toEqual(['the boss', 'boss fight'])
 })
 
@@ -1619,4 +1624,62 @@ test('house rules follow a skill wherever it loads, and agents get them for the 
   await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Plan', prompt: 'Plan it.' })
   expect(sent.at(-1)).toMatch(/## House rules[\s\S]*### dungeons:dice\n- Rooms rated below 85%: lower the DC by 2\./)
   expect(sent.at(-1)).not.toMatch(/No em dashes/)
+})
+
+test('a second session takes its own quest slot: two quests in one campaign, side by side', async ($, on) => {
+  on('session.id', () => ({ value: 'sess-B' }))
+  const briefs: string[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    briefs.push(e.prompt)
+    return { result: {} }
+  })
+  const store = sharedEngine(on, {
+    'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] },
+    'campaign:/repo': { quest: 'Team invites', stage: 'crawl', questDc: 10, milestone: 'm1', holder: { session: 'sess-A', seen: Date.now() } },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  // Session A is playing the first quest, so this session gets q2 and an empty table.
+  const listed = String((await $.tool.call({ tool: 'mcp__dungeons__quests' } as never)).result)
+  expect(listed).toMatch(/This session plays q2 in "main": no quest yet/)
+  expect(listed).toMatch(/- q1: Team invites \(crawl, toward m1\), another session is playing it/)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing exports', stage: 'tavern' } as never)
+  expect(store.get('campaign:/repo@q2')).toMatchObject({ quest: 'Billing exports', holder: { session: 'sess-B' } })
+  expect(store.get('campaign:/repo')).toMatchObject({ quest: 'Team invites', holder: { session: 'sess-A' } })
+  expect((store.get('ledger:/repo@q2') as { text: string }[]).some(x => /took the quest/.test(x.text))).toBe(true)
+  expect(store.get('ledger:/repo') ?? []).toEqual([])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /⚔ q2/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /also underway: q1 Team invites \(crawl\)/ })).toBeTruthy()
+  await ui.unmount()
+
+  // Agents on this quest are told its own files.
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'Tale', prompt: 'Tell it.' })
+  expect(briefs.at(-1)).toMatch(/## This quest's files[\s\S]*\.dungeons\/ledger-q2\.md/)
+
+  // Another session's live quest isn't taken without the player's word.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__quests', take: 'q1' } as never)).result)).toMatch(/is being played in another session/)
+  // A reload keeps this session on q2.
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__quests' } as never)).result)).toMatch(/This session plays q2 in "main": Billing exports/)
+  const taken = String((await $.tool.call({ tool: 'mcp__dungeons__quests', take: 'q1', force: 'That terminal crashed.' } as never)).result)
+  expect(taken).toMatch(/This session plays q1 in "main": Team invites \(crawl\)/)
+  expect(taken).toMatch(/- q2: Billing exports \(tavern\), another session is playing it|- q2: Billing exports \(tavern\), parked/)
+})
+
+test('two sessions starting quests at once each keep their own: the second moves to a free slot', async ($, on) => {
+  on('session.id', () => ({ value: 'sess-B' }))
+  const store = sharedEngine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  // Both sessions start on the empty first slot; session A saves its quest first.
+  store.set('campaign:/repo', { quest: 'Search reindex', stage: 'tavern', holder: { session: 'sess-A', seen: Date.now() } })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing exports', stage: 'tavern' } as never)
+  expect(store.get('campaign:/repo')).toMatchObject({ quest: 'Search reindex' })
+  expect(store.get('campaign:/repo@q2')).toMatchObject({ quest: 'Billing exports' })
+
+  // A quest whose session went quiet is parked: a new session finds it and can pick it up.
+  store.set('campaign:/repo@q2', { ...(store.get('campaign:/repo@q2') as object), holder: { session: 'sess-C', seen: Date.now() - 2 * 60 * 60 * 1000 } })
+  const listed = String((await $.tool.call({ tool: 'mcp__dungeons__quests' } as never)).result)
+  expect(listed).toMatch(/This session plays q2/)
 })
