@@ -25,6 +25,8 @@ You are the Artificer. The party fought the quest; you weren't there, and that's
    - **Scenario**: a small, concrete situation like the one that went wrong, in a few lines, with whatever files or text the agent needs. It must be answerable without editing anything.
    - **Right looks like**: what an agent with the skill now does or says, specific enough that the DM can tell pass from fail. Tie it to the commission's "done when".
 
+   The trial runs on Sonnet unless the skill is only for the Opus classes, because most of the party uses skills on Sonnet. Write for that reader: say what to do plainly and in order, and don't lean on the reader to infer a step.
+
    If a past trial failed, your brief carries its answer: fix what it showed, and keep the scenario unless it was unfair.
 
 ## Your report

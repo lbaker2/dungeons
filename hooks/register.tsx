@@ -1184,6 +1184,7 @@ export const register: Register = (on, options) => {
           path: { type: 'string', description: 'The SKILL.md that was edited, for found loot.' },
           trial: { type: 'string', enum: ['passed', 'skipped'], description: 'The trial: a fresh agent loaded the skill on the Artificer\'s scenario and did what the commission needs (passed), or the player chose to skip it (skipped, with skipReason).' },
           trialNote: { type: 'string', description: 'What the trial showed, in a line.' },
+          trialModel: { type: 'string', enum: ['sonnet', 'opus', 'haiku'], description: 'The model the trial agent ran on: sonnet unless the skill is only for the Opus classes.' },
           skipReason: { type: 'string', description: 'For a skipped trial: the player\'s reason.' },
           withdraw: { type: 'string', description: 'Drop the commission instead of forging it: the player\'s reason.' },
         },
@@ -2413,6 +2414,7 @@ export const register: Register = (on, options) => {
     if (!trial) return { result: `Every forge is tried before it's recorded: a fresh agent loads ${name} on the Artificer's scenario. Pass trial "passed" once it did what the commission needs. A failed trial goes back to the Artificer (${cm.rounds} of ${WORKSHOP.rounds} visits used).` }
     if (trial === 'skipped' && !skipReason) return { result: 'Only the player skips the trial. Pass their reason in skipReason.' }
     const trialNote = str(a.trialNote, 300)
+    const trialModel = a.trialModel === 'sonnet' || a.trialModel === 'opus' || a.trialModel === 'haiku' ? a.trialModel : ''
     const sk = prog.skills.find(s => s.name === name) ?? { name, quests: 0, wins: 0, fails: 0 }
     if (sk.status === 'cursed') return { result: `${name} is cursed. Don't reforge a cursed item: remove it and find another.` }
     const path = str(a.path, 300) || sk.path || ''
@@ -2434,7 +2436,7 @@ export const register: Register = (on, options) => {
       commissions: (p.commissions ?? []).map(x => (x.id === cm.id ? { ...x, status: 'forged' as const, note: change } : x)),
     }))
     openPane($)
-    await log($, 'Artificer', 'forge', `${cm.isNew ? 'crafted' : 'reforged'} **${name}** on commission ${cm.id}: ${change} (trial ${trial === 'passed' ? `passed${trialNote ? `: ${trialNote}` : ''}` : `skipped on the player's word: ${skipReason}`})`)
+    await log($, 'Artificer', 'forge', `${cm.isNew ? 'crafted' : 'reforged'} **${name}** on commission ${cm.id}: ${change} (trial ${trial === 'passed' ? `passed${trialModel ? ` on ${trialModel}` : ''}${trialNote ? `: ${trialNote}` : ''}` : `skipped on the player's word: ${skipReason}`})`)
     return {
       result: `${name} is ${cm.isNew ? 'crafted' : 'reforged'} and tempering. It earns its next rank on its next won quest${isLoot ? ', and is now your own fork of the found item' : ''}. Commission ${cm.id} is done.`,
     }

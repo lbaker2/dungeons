@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.10.2 (2026-12-10)
+
+**Changed**
+- **The forge's trial runs on the model that will use the skill.** Most of the party now builds, fixes, reviews and writes on Sonnet, so a skill's trial runs on Sonnet at medium effort by default, and only skills for the Opus classes alone are tried on Opus. A skill passes only if the class that loads it can follow it. The forge records the model it passed on, and the Artificer writes for that reader: plain steps, in order.
+
 ## 0.10.1 (2026-12-10)
 
 **Changed**

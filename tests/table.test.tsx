@@ -1529,7 +1529,7 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill.' } as never)).result)).toMatch(/Every forge is tried/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill.', trial: 'skipped' } as never)).result)).toMatch(/Only the player skips the trial/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', name: 'tdd', change: 'x', trial: 'passed' } as never)).result)).toMatch(/is for webhooks, not tdd/)
-  const done = String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill: check an idempotency key before side effects.', trial: 'passed', trialNote: 'The agent added the check first.' } as never)).result)
+  const done = String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'New skill: check an idempotency key before side effects.', trial: 'passed', trialModel: 'sonnet', trialNote: 'The agent added the check first.' } as never)).result)
   expect(done).toMatch(/webhooks is crafted and tempering/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'again', trial: 'passed' } as never)).result)).toMatch(/already forged/)
 
@@ -1540,7 +1540,7 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-ledger' })
-  expect(await ui.find({ type: 'Text', text: /on commission w1: New skill: check an idempotency key before side effects\. \(trial passed: The agent added the check first\.\)/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /on commission w1: New skill: check an idempotency key before side effects\. \(trial passed on sonnet: The agent added the check first\.\)/ })).toBeTruthy()
   await ui.unmount()
 })
 
