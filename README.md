@@ -276,17 +276,18 @@ A buff the party keeps needing every quest belongs in the party's creed (`creed`
 
 ## Models and effort
 
-Every class has its own model and effort, so the party's cost doesn't follow whatever your main session runs. Opus is kept for the few calls where judgment decides the quest; the work that runs every room is on Sonnet.
+Every class has its own model and effort, so the party's cost doesn't follow whatever your main session runs. Opus is kept for the calls where judgment decides the quest, and high effort only for the ones that come once or a few times a quest at a deciding moment; the work that runs every room is on Sonnet.
 
 | Class | Model | Effort | Why |
 |---|---|---|---|
-| Wizard | Opus | high | Plans the quest and writes the spec. The Circle's seats run on Sonnet: the Archmage judges them |
-| Archmage | Opus | high | Rules on the Circle's plans |
+| Archmage | Opus | high | Rules on the Circle's plans, once a hard quest |
 | Oracle | Opus | high | Three visits a quest, at the real crossroads |
-| Boss | Opus | high | Reviews the build on a different model from the Fighter who wrote it, once a quest |
-| Artificer | Opus | high | Crafts skills, rarely, and every quest after uses them |
+| Boss | Opus | high | The last review before merge, on a different model from the Fighter who built it |
+| Wizard | Opus | medium | Plans and writes the spec, several times a quest. Hard quests get the Circle (seats on Sonnet) and the Archmage on top |
+| Artificer | Opus | medium | Crafts skills; mostly careful writing, and the trial catches a weak craft |
 | Fighter, Cleric | Sonnet | medium | Build and fix, every room |
-| Paladin, Rogue, Ranger, Bard, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes, research and writing |
+| Paladin, Rogue, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes and research |
+| Bard, Ranger | Sonnet | low | Writing, and looking things up |
 | Hermit, crystal ball | Sonnet | low | Questions, and one number per room |
 | Herald, Cartographer | Haiku | default | One short letter you approve, and a map draft from Linear the war table reviews |
 | Dungeon Master | your session's | your session's | It's the session you play in |

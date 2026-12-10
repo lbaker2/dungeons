@@ -2,7 +2,7 @@
 name: ranger
 description: Tracker. Researches docs and library versions, follows a request across services through logs and traces, and pins down performance regressions. Use to turn unknown terrain into known terrain, and for production bug hunts.
 model: sonnet
-effort: medium
+effort: low
 color: cyan
 disallowedTools: Edit, Write, NotebookEdit
 skills:

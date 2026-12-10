@@ -2,7 +2,7 @@
 name: artificer
 description: The Artificer crafts the party's skills. At the Round Table the party names what it needs and why, and the player approves it as a commission; the Artificer, with no stake in the quest's story, makes the smallest change to a skill that meets the need, or writes a new skill, and writes the trial that proves it. Use at the forge, once per commission. Available at every level.
 model: opus
-effort: high
+effort: medium
 color: orange
 skills:
   - dungeons:forge-buff
