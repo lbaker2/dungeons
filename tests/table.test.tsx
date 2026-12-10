@@ -1717,3 +1717,31 @@ test("a Fighter's model and effort follow its room's DC, and scoring shows who b
   await ui.unmount()
   expect(fighterGear(16)).toEqual({ model: 'opus', effort: 'high' })
 })
+
+test('the Cleric scales with the room it mends; the Paladin and Rogue think harder on a hard quest', async ($, on) => {
+  const sent: { type: string; model?: string; effort?: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ type: e.subagent_type ?? '', model: e.model, effort: e.effort })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 2000, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Ledger export', questDc: 12, stage: 'scout', party: [{ class: 'Fighter' }, { class: 'Cleric' }, { class: 'Paladin' }, { class: 'Rogue' }] } as never)
+  const send = (type: string, prompt = 'Go.') => $.tool.call({ tool: 'Agent', subagent_type: `dungeons:${type}`, description: type, prompt } as never)
+  await send('paladin')
+  await send('rogue')
+  expect(sent.slice(-2).map(x => x.effort)).toEqual([undefined, undefined])
+
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Query', dc: 16 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__ready_check', override: 'Test.' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  await send('fighter', 'Room: r1')
+  await send('cleric', 'The suite is red.')
+  expect(sent.at(-1)).toMatchObject({ type: 'dungeons:cleric', model: 'opus', effort: 'high' })
+
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Tenant isolation', questDc: 15, stage: 'scout' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip', reason: 'Test.' } as never)
+  await send('paladin')
+  await send('rogue')
+  expect(sent.slice(-2).map(x => [x.model, x.effort])).toEqual([[undefined, 'high'], [undefined, 'high']])
+})

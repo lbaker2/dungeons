@@ -286,8 +286,9 @@ Every class has its own model and effort, so the party's cost doesn't follow wha
 | Wizard | Opus | medium | Plans and writes the spec, several times a quest. Hard quests get the Circle (seats on Sonnet) and the Archmage on top |
 | Artificer | Opus | medium | Crafts skills; mostly careful writing, and the trial catches a weak craft |
 | Fighter | by the room | by the room | Sonnet at medium below DC 12, Sonnet at high from 12, Opus at high from 15. Each scored room records who built it, and scoring shows the first-try clear rate per tier |
-| Cleric | Sonnet | medium | Fixes, when the build breaks |
-| Paladin, Rogue, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes and research |
+| Cleric | by the room | by the room | Fixes when the build breaks, on the same tiers as the Fighter, keyed to the room it's mending |
+| Paladin, Rogue | Sonnet | medium, high from quest DC 15 | Saves and spikes: they think harder on a hard quest, and the boss and the Archmage check them after |
+| Keeper of the Arcanum | Sonnet | medium | Research, only on hard or risky quests |
 | Bard, Ranger | Sonnet | low | Writing, and looking things up |
 | Hermit, crystal ball | Sonnet | low | Questions, and one number per room |
 | Herald, Cartographer | Haiku | default | One short letter you approve, and a map draft from Linear the war table reviews |

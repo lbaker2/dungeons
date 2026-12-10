@@ -3648,7 +3648,20 @@ export const register: Register = (on, options) => {
         extra.push(enchantmentBrief(cur, lead))
         if (!again) await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
       }
-      let model: 'sonnet' | undefined
+      let model: 'sonnet' | 'opus' | undefined
+      let effort: 'medium' | 'high' | undefined
+      // The Cleric's tier follows the room it's mending, like the Fighter's; the
+      // Paladin and Rogue think harder on a hard quest. A model or effort the DM
+      // names for the dispatch wins.
+      if (cur && cls === 'cleric') {
+        const cr = cur.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
+        const open = [...cr.started].reverse().find(x => !cr.finished.includes(x.id))
+        const room = cur.rooms.find(r => r.id === open?.id)
+        const gear = fighterGear(room?.dc ?? cur.questDc)
+        model = (e.model as 'sonnet' | 'opus' | undefined) ?? gear.model
+        effort = (e.effort as 'medium' | 'high' | undefined) ?? gear.effort
+      }
+      if (cur && (cls === 'paladin' || cls === 'rogue') && cur.questDc >= 15 && !e.effort) effort = 'high'
       const ci = cur?.circle ?? null
       if (cur && cls === 'wizard') {
         // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
@@ -3704,9 +3717,10 @@ export const register: Register = (on, options) => {
         if (t) extra.push(t)
       }
       const fresh = freshSections(e.prompt, extra)
-      if (fresh.length > 0 || (model && e.model !== model)) {
-        if (!again) await log($, titleCase(cls), 'turn', `enters: ${e.description}`)
-        return next({ ...e, ...(model ? { model } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
+      if (fresh.length > 0 || (model && e.model !== model) || (effort && e.effort !== effort)) {
+        const tier = model || effort ? ` (${[model, effort && `${effort} effort`].filter(Boolean).join(', ')})` : ''
+        if (!again) await log($, titleCase(cls), 'turn', `enters${tier}: ${e.description}`)
+        return next({ ...e, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
       }
     }
     if (type === `${PLUGIN}:oracle`) {
