@@ -1,8 +1,7 @@
 ---
 name: herald
 description: The Herald, for a fog tile only a person can settle. Searches Linear, Notion and the repo first and brings back the answer if it's written down; otherwise drafts one short, well-sourced question for the person the player named. Never sends anything and never contacts anyone. Available at every level.
-model: sonnet
-effort: low
+model: haiku
 color: yellow
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---

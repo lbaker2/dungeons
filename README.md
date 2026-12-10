@@ -287,7 +287,8 @@ Every class has its own model and effort, so the party's cost doesn't follow wha
 | Artificer | Opus | high | Crafts skills, rarely, and every quest after uses them |
 | Fighter, Cleric | Sonnet | medium | Build and fix, every room |
 | Paladin, Rogue, Ranger, Bard, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes, research and writing |
-| Hermit, Herald, Cartographer, crystal ball | Sonnet | low | Questions, letters, reading Linear, one number per room |
+| Hermit, crystal ball | Sonnet | low | Questions, and one number per room |
+| Herald, Cartographer | Haiku | default | One short letter you approve, and a map draft from Linear the war table reviews |
 | Dungeon Master | your session's | your session's | It's the session you play in |
 
 The DM is your main session, so its model is yours: run it on Sonnet to make the whole table cheaper still, or Opus when the campaign needs it.
