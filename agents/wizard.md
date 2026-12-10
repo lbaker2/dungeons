@@ -1,6 +1,8 @@
 ---
 name: wizard
 description: Architect. Maps the code a change touches, lays out two to four approaches with odds, writes the spec or decision record, and vetoes approaches that break the architecture. Use at the scouting stage and whenever a fork in the road needs a plan.
+model: opus
+effort: high
 color: blue
 disallowedTools: NotebookEdit
 skills:

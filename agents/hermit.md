@@ -1,6 +1,8 @@
 ---
 name: hermit
 description: The Hermit, who answers only with questions. Use in the tavern to draw out hidden assumptions before anything is planned, and before the crawl to test whether the player understands the chosen path (the Hermit's trial). Asks at most three questions and never hints at an answer.
+model: sonnet
+effort: low
 color: green
 disallowedTools: Edit, Write, NotebookEdit
 ---

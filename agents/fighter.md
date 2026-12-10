@@ -1,6 +1,8 @@
 ---
 name: fighter
 description: Implementer. Builds what the spec says, room by room, committing after each cleared room as a save point. Use during the crawl once a path is chosen and the spec is written.
+model: sonnet
+effort: medium
 color: red
 skills:
   - dungeons:dice

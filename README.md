@@ -272,10 +272,28 @@ A buff is any skill, granted by name for one dungeon and limited by the class's 
 - **User**: `~/.claude/skills/<name>/SKILL.md`, for your own techniques in every project.
 - **Organization**: in a plugin from your organization's marketplace, shared across teams.
 
-A buff the party keeps needing can be written into a class's base sheet: add it to the `skills:` list in that agent's file.
+A buff the party keeps needing every quest belongs in the party's creed (`creed`): it binds every quest with no slot, and outlasts plugin updates.
+
+## Models and effort
+
+Every class has its own model and effort, so the party's cost doesn't follow whatever your main session runs. Opus is kept for the few calls where judgment decides the quest; the work that runs every room is on Sonnet.
+
+| Class | Model | Effort | Why |
+|---|---|---|---|
+| Wizard | Opus | high | Plans the quest and writes the spec. The Circle's seats run on Sonnet: the Archmage judges them |
+| Archmage | Opus | high | Rules on the Circle's plans |
+| Oracle | Opus | high | Three visits a quest, at the real crossroads |
+| Boss | Opus | high | Reviews the build on a different model from the Fighter who wrote it, once a quest |
+| Artificer | Opus | high | Crafts skills, rarely, and every quest after uses them |
+| Fighter, Cleric | Sonnet | medium | Build and fix, every room |
+| Paladin, Rogue, Ranger, Bard, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes, research and writing |
+| Hermit, Herald, Cartographer, crystal ball | Sonnet | low | Questions, letters, reading Linear, one number per room |
+| Dungeon Master | your session's | your session's | It's the session you play in |
+
+The DM is your main session, so its model is yours: run it on Sonnet to make the whole table cheaper still, or Opus when the campaign needs it.
 
 ## Tuning
 
-- **The boss** runs on `sonnet` so it isn't the same model as the party. Change `model:` in `agents/boss.md` to whatever differs from your main model, or point the boss-fight stage at an outside reviewer.
+- **The boss** runs on a different model from the Fighter so its review is independent. Point the boss-fight stage at an outside reviewer if you have one.
 - **Levels, XP and buff slots** live in `hooks/levels.ts`; the player sheets in `hooks/classes.ts`.
 - **The ledger file** is `.dungeons/ledger.md`. Commit it as the quest's story, or add `.dungeons/` to `.gitignore`.

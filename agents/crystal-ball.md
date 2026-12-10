@@ -1,8 +1,9 @@
 ---
 name: crystal-ball
 description: The crystal ball's fallback seer, used when Jev isn't set up or doesn't answer. Gives one blind number per planned room, the chance the Fighter clears it on the first attempt, without seeing the Wizard's odds or the Fighter's confidence. Runs on a different model than the party.
-color: cyan
 model: sonnet
+effort: low
+color: cyan
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 

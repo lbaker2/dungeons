@@ -1,6 +1,8 @@
 ---
 name: cleric
 description: Healer. Reproduces bugs as failing tests, fixes broken builds and red suites, adds regression tests, and restores the party from a save point. Use when the build breaks, before the boss, and to ward against repeat bugs.
+model: sonnet
+effort: medium
 color: green
 skills:
   - dungeons:dice

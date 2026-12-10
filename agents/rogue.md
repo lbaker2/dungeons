@@ -1,6 +1,8 @@
 ---
 name: rogue
 description: Scout for risky or unknown terrain. Time-boxed spikes on a throwaway worktree, finding hidden assumptions, reverse-engineering legacy code or undocumented APIs. Use before committing to an approach when fog tiles are still hidden. Its code never ships.
+model: sonnet
+effort: medium
 color: purple
 isolation: worktree
 skills:

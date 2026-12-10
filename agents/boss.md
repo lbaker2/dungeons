@@ -1,8 +1,9 @@
 ---
 name: boss
 description: The boss fight. An adversarial reviewer with no stake in the work, run on a different model than the party, whose only goal is to find what the party missed. Use at the boss stage, after the saving throws pass.
+model: opus
+effort: high
 color: orange
-model: sonnet
 disallowedTools: Edit, Write, NotebookEdit
 skills:
   - dungeons:dice

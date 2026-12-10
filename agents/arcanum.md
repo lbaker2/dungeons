@@ -1,8 +1,9 @@
 ---
 name: arcanum
 description: The Keeper of the Arcanum. Before the Circle of Wizards plans, the Keeper researches how this kind of thing is built elsewhere and where it's known to break, from reputable sources, and records a codex with each pitfall tied to its source. The Wizards plan from the codex, not from memory. Use in the scout stage before convening the Circle, and whenever a Wizard is planning terrain the party hasn't walked. Available at every level.
-color: yellow
 model: sonnet
+effort: medium
+color: yellow
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 

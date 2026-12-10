@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.10.1 (2026-12-10)
+
+**Changed**
+- **Every class has its own model and effort.** Most of the party had none and inherited the main session's, so a session on Opus at high effort ran every Fighter room, Cleric fix and Bard write-up on Opus at high effort. Now the Wizard, Archmage, Oracle, Artificer and boss run on Opus at high effort, for planning, rulings and the one review a quest. The Fighter, Cleric, Paladin, Rogue, Ranger, Bard and Keeper of the Arcanum run on Sonnet at medium effort; the Hermit, Herald, Cartographer and crystal ball on Sonnet at low. The boss moves from Sonnet to Opus, so it stays a different model from the Fighter whose work it reviews. The README has the table.
+
 ## 0.10.0 (2026-12-09)
 
 **New**

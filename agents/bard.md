@@ -1,6 +1,8 @@
 ---
 name: bard
 description: Chronicler. Writes handoff notes between agents, summarizes long sessions, writes PR descriptions and changelogs, and turns review findings into clear comments. Use at the return to town and whenever context needs to pass between classes.
+model: sonnet
+effort: medium
 color: pink
 skills:
   - dungeons:dice

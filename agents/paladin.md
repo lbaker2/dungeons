@@ -1,6 +1,8 @@
 ---
 name: paladin
 description: Guardian. Runs the saving throws on finished work, one per equipped review lens. Security (Lens of Warding) and conventions (Lens of Law) are always equipped; the DM adds lenses such as accessibility (Lens of Clarity) by terrain. Raises blockers. Use at the saves stage.
+model: sonnet
+effort: medium
 color: yellow
 disallowedTools: Edit, Write, NotebookEdit
 skills:
