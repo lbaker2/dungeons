@@ -18,6 +18,7 @@ description: The end of a Dungeons & Deployments quest. The Bard tells the tale 
    - The boss's findings turned into a standing saving throw (a new lens), so that class of bug is checked every time: a commission for a new skill.
    - An attuned buff the party needs on nearly every quest: swear it into the party's creed (`creed`), so it stops taking a slot.
    - **Calibration**: compare the odds shown with what happened, from the ledger and `.dungeons/calibration.jsonl`. If the dice were consistently off, commission a house rule for `dungeons:dice`, such as "lower the DC by 2 for rooms rated below 85%". It goes in the repository's house rules, never into the plugin's own skill files: those are replaced by every update.
+   - **Who built it**: each scored room records the model and effort of the Fighter who first tried it, and scoring shows the first-attempt clear rate for each ("sonnet medium 8 of 10 · sonnet high 3 of 4 · opus high 2 of 2"). If a cheaper tier keeps needing retreats, tell the player: the DM can name a model and effort for a room's Fighter, and the thresholds can be raised.
 
    Never edit a plugin's skill file (anything under the plugin's folder): it's lost on the next update. Changes to a plugin's skills are house rules (dungeons:reforge).
 

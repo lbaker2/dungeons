@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { merge3 } from '../hooks/merge'
 import { bodyFiles, leaks, publishes, scannable } from '../hooks/plain'
 import { creedOf, creedOption } from '../hooks/creed'
+import { fighterGear } from '../hooks/gear'
 
 const PANE = {
   plugin: 'dungeons',
@@ -1024,7 +1025,7 @@ test('a fresh Fighter per room, and the party rests between rooms with the Bard\
   expect(await ui.find({ type: 'Text', text: /Room 3 of 3 · fresh Fighter 3/ })).toBeTruthy()
   await ui.press({ key: 'tab-ledger' })
   expect(await ui.find({ type: 'Text', text: /short rest after room 1, Invite endpoint/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /a fresh Fighter enters room 2 of 3/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /a fresh Fighter \(sonnet, \w+ effort\) enters room 2 of 3/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1682,4 +1683,37 @@ test('two sessions starting quests at once each keep their own: the second moves
   store.set('campaign:/repo@q2', { ...(store.get('campaign:/repo@q2') as object), holder: { session: 'sess-C', seen: Date.now() - 2 * 60 * 60 * 1000 } })
   const listed = String((await $.tool.call({ tool: 'mcp__dungeons__quests' } as never)).result)
   expect(listed).toMatch(/This session plays q2/)
+})
+
+test("a Fighter's model and effort follow its room's DC, and scoring shows who built what", async ($, on) => {
+  const sent: { prompt: string; model?: string; effort?: string }[] = []
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    sent.push({ prompt: e.prompt, model: e.model, effort: e.effort })
+    return { result: {} }
+  })
+  engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Form', dc: 8 }, { id: 'r2', name: 'Endpoint', dc: 13 }, { id: 'r3', name: 'Billing hook', dc: 16 }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__ready_check', override: 'Test.' } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  const rest = (room: string) => $.tool.call({ tool: 'mcp__dungeons__short_rest', room, handoff: `Built ${room}.` } as never)
+
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r1', prompt: 'Room: r1' })
+  expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'medium' })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r1', cleared: true }] } as never)
+  await rest('r1')
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r2', prompt: 'Room: r2' })
+  expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'high' })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r2', cleared: false }] } as never)
+  await rest('r2')
+  // The DM can name a model for a room when the player asks.
+  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r3', prompt: 'Room: r3', model: 'sonnet' } as never)
+  expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'high' })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r3', cleared: true }] } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-ledger' })
+  expect(await ui.find({ type: 'Text', text: /by who built them: sonnet medium 1 of 1 · sonnet high 1 of 2/ })).toBeTruthy()
+  await ui.unmount()
+  expect(fighterGear(16)).toEqual({ model: 'opus', effort: 'high' })
 })

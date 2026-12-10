@@ -43,6 +43,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { fighterGear } from './gear'
 import { HOUSE_FILE, houseBrief, houseNote, houseSections, rulesFor } from './house'
 import { WORKSHOP, commissionBrief, commissionsFrom, commissionsNamed } from './artificer'
 import { CREED, binds, creedBrief, creedFor, creedOf, creedOption, whoLine } from './creed'
@@ -108,6 +109,19 @@ const questFile = (file: string) => fileOf(slot ? file.replace(/(\.\w+)$/, `-${s
 // wherever a shell has wandered since (a worktree inside the project, say).
 const inProject = (rel: string): string => (cwd ? `${cwd.replace(/\/+$/, '')}/${rel}` : rel)
 const ORACLE_VISITS = 3
+
+// First-attempt clear rate by who built the room, from the scored rooms.
+function builtByRates(cal: CalRecord[]): string {
+  const by = new Map<string, { n: number; won: number }>()
+  for (const r of cal) {
+    if (!r.builtBy) continue
+    const x = by.get(r.builtBy) ?? { n: 0, won: 0 }
+    x.n++
+    if (r.cleared) x.won++
+    by.set(r.builtBy, x)
+  }
+  return [...by.entries()].map(([k, x]) => `${k} ${x.won} of ${x.n}`).join(' · ')
+}
 // The skills each class preloads from its agent file: they load without a Skill
 // call, so their house rules go into the class's brief instead.
 const PRELOADS: Record<string, string[]> = {
@@ -2154,6 +2168,7 @@ export const register: Register = (on, options) => {
         const cleared = rec.cleared === true
         const fighter = c.readiness?.rooms.find(r => r.id === id)
         const reading = c.readings.find(r => r.id === id)
+        const first = (c.crawl?.started ?? []).find(x => x.id === id)
         scored.push({
           quest: c.quest,
           room: room.name,
@@ -2161,6 +2176,8 @@ export const register: Register = (on, options) => {
           wizard: room.odds,
           ...(fighter ? { fighter: fighter.confidence } : {}),
           ...(reading ? { ball: reading.chance, seer: reading.seer } : {}),
+          dc: room.dc,
+          ...(first?.model ? { builtBy: `${first.model} ${first.effort ?? ''}`.trim() } : {}),
           at: now,
         })
         c.resolved = [...c.resolved, id]
@@ -2169,6 +2186,8 @@ export const register: Register = (on, options) => {
       if (scored.length > 0) {
         await update($, progress, p => ({ ...p, calibration: [...(p.calibration ?? []), ...scored].slice(-1000) }))
         await appendCalibration($, scored)
+        const rates = builtByRates((await read($, progress)).calibration ?? [])
+        if (rates) notes.push(`rooms cleared on the first attempt, by who built them: ${rates}`)
       }
     }
 
@@ -3579,14 +3598,18 @@ export const register: Register = (on, options) => {
           }
           const n = cur.rooms.indexOf(room) + 1
           const tries = cr.started.filter(x => x.id === room.id).length
-          await update($, campaign, c => (c ? { ...c, crawl: { ...cr, started: [...cr.started, { id: room.id, at: Date.now() }], finished: cr.finished.filter(x => x !== room.id) } } : c))
+          // The room's DC sets the Fighter's model and effort, unless the DM named them for this room.
+          const gear = fighterGear(room.dc)
+          const model = e.model ?? gear.model
+          const effort = e.effort ?? gear.effort
+          await update($, campaign, c => (c ? { ...c, crawl: { ...cr, started: [...cr.started, { id: room.id, at: Date.now(), model, effort }], finished: cr.finished.filter(x => x !== room.id) } } : c))
           const notes = cr.handoffs.slice(-2).map(h => `After ${h.room}: ${h.text}`)
           const brief = [
             `Your room, and only this room: ${room.id} (${n} of ${cur.rooms.length}), "${room.name}", DC ${room.dc}, the Wizard's odds ${pct(room.odds)}.${tries > 0 ? ` Attempt ${tries + 1}: the last one needed a retreat.` : ''}`,
             notes.length ? `The Bard's handoff from the last short rest:\n${notes.join('\n')}` : 'This is the first room: no handoff yet.',
             `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
           ].join('\n\n')
-          await log($, 'Fighter', 'turn', `a fresh Fighter enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
+          await log($, 'Fighter', 'turn', `a fresh Fighter (${model}, ${effort} effort) enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
           await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
           const lead0 = ENCHANTMENT_BRIEF[cls]
           const charmed = lead0 !== undefined && (cur.enchantments ?? []).length > 0
@@ -3598,7 +3621,7 @@ export const register: Register = (on, options) => {
             brief,
             charmed && lead0 !== undefined ? enchantmentBrief(cur, lead0) : '',
           ])
-          return next({ ...e, prompt: `${e.prompt}\n\n${sections.join('\n\n')}` })
+          return next({ ...e, model, effort, prompt: `${e.prompt}\n\n${sections.join('\n\n')}` })
         }
         if (cur && cur.stage === 'crawl' && !(cur.readiness?.ready ?? false)) {
           await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')

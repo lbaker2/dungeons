@@ -285,7 +285,8 @@ Every class has its own model and effort, so the party's cost doesn't follow wha
 | Boss | Opus | high | The last review before merge, on a different model from the Fighter who built it |
 | Wizard | Opus | medium | Plans and writes the spec, several times a quest. Hard quests get the Circle (seats on Sonnet) and the Archmage on top |
 | Artificer | Opus | medium | Crafts skills; mostly careful writing, and the trial catches a weak craft |
-| Fighter, Cleric | Sonnet | medium | Build and fix, every room |
+| Fighter | by the room | by the room | Sonnet at medium below DC 12, Sonnet at high from 12, Opus at high from 15. Each scored room records who built it, and scoring shows the first-try clear rate per tier |
+| Cleric | Sonnet | medium | Fixes, when the build breaks |
 | Paladin, Rogue, Keeper of the Arcanum | Sonnet | medium | Reviews, spikes and research |
 | Bard, Ranger | Sonnet | low | Writing, and looking things up |
 | Hermit, crystal ball | Sonnet | low | Questions, and one number per room |

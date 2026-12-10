@@ -26,7 +26,7 @@ export type Campaign = {
   // The crawl, room by room: a fresh Fighter per room, a short rest between.
   // started: each Fighter sent in, by room; finished: rooms a Fighter reported
   // back from; rested: rooms the party rested after; handoffs: the Bard's notes.
-  crawl?: { started: { id: string; at: number }[]; finished: string[]; rested: string[]; handoffs: { room: string; text: string }[] }
+  crawl?: { started: { id: string; at: number; model?: string; effort?: string }[]; finished: string[]; rested: string[]; handoffs: { room: string; text: string }[] }
   // The won quest's buffs and enchantments, held in the armory until the PR merges:
   // the Court re-musters with them for its fix rounds.
   armory?: { party: Member[]; enchantments: Enchantment[] } | null
@@ -108,6 +108,9 @@ export type CalRecord = {
   fighter?: number
   ball?: number
   seer?: string
+  // The room's DC, and the model and effort of the Fighter who first tried it.
+  dc?: number
+  builtBy?: string
   at: number
 }
 
