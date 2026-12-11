@@ -4,6 +4,7 @@ import { merge3 } from '../hooks/merge'
 import { bodyFiles, leaks, publishes, scannable } from '../hooks/plain'
 import { creedOf, creedOption } from '../hooks/creed'
 import { fighterGear } from '../hooks/gear'
+import { droppedEntries, linesAdded, linesLost, partyBroken, partyLoss } from '../hooks/guard'
 
 const PANE = {
   plugin: 'dungeons',
@@ -1262,7 +1263,10 @@ function sharedStore(on: On, seed: Record<string, unknown> = {}) {
   const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
   // The other session's write, slipped in right after this session's next read of a key.
   const between = new Map<string, (v: unknown) => unknown>()
+  // A key whose next read comes back empty, as a reload's read might.
+  const hidden = new Set<string>()
   on('store.get', (_, e) => {
+    if (hidden.delete(e.key)) return { value: undefined, version: data.get(e.key)?.version ?? 0 }
     const h = data.get(e.key)
     const out = { value: copy(h?.value), version: h?.version ?? 0 }
     const write = between.get(e.key)
@@ -1284,6 +1288,7 @@ function sharedStore(on: On, seed: Record<string, unknown> = {}) {
     return { value: { isDeleted: true, version: 0 } }
   })
   return {
+    hideOnce: (key: string) => hidden.add(key),
     between: (key: string, write: (v: unknown) => unknown) => between.set(key, write),
     get: (key: string) => copy(data.get(key)?.value),
     set: (key: string, value: unknown) => data.set(key, { value: copy(value), version: (data.get(key)?.version ?? 0) + 1 }),
@@ -1744,4 +1749,56 @@ test('the Cleric scales with the room it mends; the Paladin and Rogue think hard
   await send('paladin')
   await send('rogue')
   expect(sent.slice(-2).map(x => [x.model, x.effort])).toEqual([[undefined, 'high'], [undefined, 'high']])
+})
+
+test('guards: a blank copy of the party is never merged over the stored one, and merged XP never falls', () => {
+  const full = { xp: 1465, skills: [{ name: 'tdd' }, { name: 'rails' }], history: [1, 2, 3], roundTables: [1, 2], creed: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] }
+  const blank = { xp: 0, skills: [], history: [], roundTables: [], creed: [] }
+  expect(partyLoss(full, blank)).toMatch(/XP fell from 1465 to 0; 2 skill records vanished; the quest history shrank from 3 to 0; the Round Tables shrank from 2 to 0; 3 creed oaths vanished at once/)
+  // Ordinary play passes: XP up, a skill added, one oath forsaken.
+  expect(partyLoss(full, { ...full, xp: 1500, skills: [...full.skills, { name: 'go' }], creed: full.creed.slice(1) })).toBe('')
+  expect(partyBroken({ xp: 1465, skills: [{ name: 'tdd' }] }, { xp: -1720, skills: [] })).toMatch(/XP of -1720/)
+  expect(partyBroken({ xp: 1465, skills: [{ name: 'tdd' }] }, { xp: 1400, skills: [{ name: 'tdd' }] })).toMatch(/XP falling from 1465 to 1400/)
+  expect(partyBroken({ xp: 10, skills: [{ name: 'tdd' }] }, { xp: 20, skills: [] })).toMatch(/every skill record emptied/)
+  expect(partyBroken({ xp: 10, skills: [] }, { xp: 20, skills: [] })).toBe('')
+  // Lists only grow until their cap.
+  expect(linesLost(['a', 'b', 'c'], ['a', 'b', 'c', 'd'], 500)).toBe(0)
+  expect(linesLost(['a', 'b', 'c'], ['d'], 500)).toBe(3)
+  expect(linesLost(['a', 'b', 'c'], ['b', 'c', 'd'], 3)).toBe(0)
+  expect(linesAdded(['a', 'b'], ['a', 'b', 'x', 'y'])).toEqual(['x', 'y'])
+  expect(droppedEntries('# L\n- `1` **A** · one\n- `2` **B** · two\n', '# L\n- `2` **B** · two\n- `3` **C** · three\n')).toEqual(['- `1` **A** · one'])
+})
+
+test('a party record backed up at load can be restored on the player\'s word', async ($, on) => {
+  const store = sharedEngine(on, {
+    'progress:/repo': { xp: 1465, skills: [{ name: 'tdd', quests: 4, wins: 3, fails: 0 }], history: [], levelUp: null, classes: {}, roundTables: [], creed: [{ name: 'my-writing-style', classes: [], why: 'x', at: 1 }] },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const listed = String((await $.tool.call({ tool: 'mcp__dungeons__backups' } as never)).result)
+  expect(listed).toMatch(/1\. .* UTC: level \d+, 1465 XP, 1 skill record, 1 creed oath/)
+
+  // Something outside this session empties the stored record, as in #11.
+  store.set('progress:/repo', { xp: -1720, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__backups', restore: 1 } as never)).result)).toMatch(/Only the player restores/)
+  const restored = String((await $.tool.call({ tool: 'mcp__dungeons__backups', restore: 1, reason: 'The update emptied it.' } as never)).result)
+  expect(restored).toMatch(/restored to .* 1465 XP/)
+  expect(store.get('progress:/repo')).toMatchObject({ xp: 1465, skills: [{ name: 'tdd' }], creed: [{ name: 'my-writing-style' }] })
+  // The emptied record it replaced is kept too, so the restore can be undone.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__backups' } as never)).result)).toMatch(/-1720 XP, 0 skill records/)
+})
+
+test('a reload that reads no party record never adds the copy it held on top of the stored one', async ($, on) => {
+  const store = sharedEngine(on, { 'progress:/repo': { xp: 1465, skills: [{ name: 'tdd', quests: 1, wins: 1, fails: 0 }], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Exports', stage: 'tavern' } as never)
+  const lines = (store.get('ledger:/repo') as unknown[]).length
+  // A reload whose read of the party and the ledger comes back empty, once.
+  store.hideOnce('progress:/repo')
+  store.hideOnce('ledger:/repo')
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', note: 'after the reload' } as never)
+  expect((store.get('progress:/repo') as { xp: number }).xp).toBe(1465)
+  const after = store.get('ledger:/repo') as { text: string }[]
+  expect(after.length).toBeLessThanOrEqual(lines + 2)
+  expect(after.filter(x => /took the quest/.test(x.text))).toHaveLength(1)
 })

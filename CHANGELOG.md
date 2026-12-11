@@ -2,6 +2,16 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.10.3 (2026-12-11)
+
+**Fixed**
+- **A save can no longer empty the party or drive XP negative** (#11). Merging saves (0.7.0) apply what a session changed since it last read the store. A session whose copy of the party went blank while its base stayed full, as under a reload that failed part way, read every missing skill, history entry, Round Table and creed oath as deleted and its lost XP as a negative change, and saved that; several sessions in turn took 1465 XP to -1720. Now a session's copy must be a real continuation of what it loaded before anything is merged from it: XP never falls, and skill records, the history and the Round Tables never shrink, nor more than one creed oath at a time. If it isn't, nothing is written: the stored record stands, the session takes it up, and the ledger and a toast say what happened. A merged record is also refused if it would put XP below what's stored or below zero, or empty the skill records.
+- **Ledgers and rolls never lose lines.** Below their caps they only grow, so a save that would drop lines a session had loaded keeps the stored list and adds only that session's new lines. `ledger.md` never loses a line either: any that roll off it go to `ledger-archive.md` first.
+- **A reload never counts the party twice.** A reload whose read came back without the party kept the copy it held from before against a blank base, and its next save added the whole record on top of what was stored, doubling XP and repeating ledger lines. A session now holds exactly what it loaded, blank where nothing came back.
+
+**New**
+- **Backups of the party.** Every session start snapshots the party's record, keeping the last eight distinct ones per repository. The new `backups` tool lists them and restores one on the player's word, keeping the record it replaces as a backup too.
+
 ## 0.10.2 (2026-12-10)
 
 **Changed**

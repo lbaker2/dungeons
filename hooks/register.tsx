@@ -43,6 +43,7 @@ import { CLEAR_VETO, brierText, clarityOf } from './crystal'
 import { CIRCLE, CODEX, TIER_WORDS, archmageBrief, citeProblem, circleNeeded, circleSize, codexBrief, codexOf, gaps, onHints, seatBrief, trialBrief, trialOf } from './circle'
 import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald'
 import { merge3 } from './merge'
+import { droppedEntries, linesAdded, linesLost, partyBroken, partyLoss } from './guard'
 import { fighterGear } from './gear'
 import { HOUSE_FILE, houseBrief, houseNote, houseSections, rulesFor } from './house'
 import { WORKSHOP, commissionBrief, commissionsFrom, commissionsNamed } from './artificer'
@@ -580,10 +581,18 @@ async function campaignNames($: EngineInterface): Promise<string[]> {
 // session's changes since its base onto it, and writes that only while the key
 // still stands at that version. If another session wrote in between, it merges
 // again onto theirs. The merged value is the new base.
-async function saveKey($: EngineInterface, key: string, mine: unknown): Promise<unknown> {
+async function saveKey($: EngineInterface, key: string, mine: unknown, check?: (theirs: unknown, merged: unknown) => string): Promise<unknown> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const held = (await $.store.get(key, { isVersioned: true })) as { value: unknown; version: number }
     const merged = merge3(base.get(key), mine, held.value)
+    // A merge that would break what can't break isn't written: the stored value
+    // stands, and this session takes it up.
+    const broken = check ? check(held.value, merged) : ''
+    if (broken) {
+      base.set(key, held.value)
+      await guardWarning($, `a save would have broken the party's record (${broken}), so it wasn't written. The stored record stands, and this session has taken it up`)
+      return held.value
+    }
     const res = await $.store.set(key, merged, { ifVersion: held.version })
     if (res.isSet) {
       base.set(key, merged)
@@ -712,25 +721,102 @@ async function refreshOdds($: EngineInterface): Promise<void> {
   }
 }
 
+// A ledger or roll list only grows until its cap. One that lost lines it was
+// loaded with went wrong under this session: the stored list comes back, with
+// only the lines this session added on top.
+async function keepLines<T>($: EngineInterface, key: string, mine: T[], cap: number, what: string): Promise<T[]> {
+  const was = base.get(key)
+  const lost = linesLost(was, mine, cap)
+  if (lost === 0) return mine
+  const theirs = ((await $.store.get(key)) as T[] | undefined) ?? []
+  const added = linesAdded(Array.isArray(was) ? was : [], mine) as T[]
+  base.set(key, theirs)
+  const kept = [...theirs, ...added]
+  if (what === 'ledger') await update($, ledger, () => kept as unknown as LedgerEntry[])
+  else await update($, rolls, () => kept as unknown as Roll[])
+  await guardWarning($, `this session's ${what} lost ${lost} line${lost === 1 ? '' : 's'} it had loaded, so they weren't saved away. The stored ${what} stands, with this session's new lines added`)
+  return kept
+}
+
+// Tell the player once per session per reason, in the ledger and as a toast.
+const warned = new Set<string>()
+async function guardWarning($: EngineInterface, text: string): Promise<void> {
+  if (warned.has(text)) return
+  warned.add(text)
+  await log($, 'DM', 'campaign', `⚠ ${text}. A backup of the party is kept at every session start (backups).`)
+  try {
+    await $.ui.toast(`Dungeons: ${text}.`)
+  } catch {
+    // The ledger has it.
+  }
+}
+
+// Snapshots of the party record, taken whenever a session loads it, so a bad
+// save or an update gone wrong can be undone with the backups tool. The last
+// eight distinct ones are kept; the calibration lines live in their own file.
+const BACKUPS = 8
+type Backup = { at: number; xp: number; skills: number; creed: number; value: Partial<Progress> }
+const backupKey = () => `backup:${partyHome || cwd}`
+async function backupParty($: EngineInterface, value: unknown): Promise<void> {
+  if (!value || typeof value !== 'object') return
+  const v = { ...(value as Partial<Progress>) }
+  delete v.calibration
+  try {
+    const list = ((await $.store.get(backupKey())) as Backup[] | undefined) ?? []
+    const last = list.at(-1)
+    if (last && JSON.stringify(last.value) === JSON.stringify(v)) return
+    const snap: Backup = { at: Date.now(), xp: v.xp ?? 0, skills: (v.skills ?? []).length, creed: (v.creed ?? []).length, value: v }
+    await $.store.set(backupKey(), [...list, snap].slice(-BACKUPS))
+  } catch {
+    // A backup that can't be written doesn't stop the session.
+  }
+}
+
+// A save in progress: a ledger line written during it (a guard's warning) is
+// saved by it, not by a second save started inside the first.
+let saving = false
+
 async function persist($: EngineInterface): Promise<void> {
-  if (!cwd || !loaded) return
+  if (!cwd || !loaded || saving) return
+  saving = true
+  try {
+    await persistNow($)
+  } finally {
+    saving = false
+  }
+}
+
+async function persistNow($: EngineInterface): Promise<void> {
   await refreshOdds($)
   // Every save merges: another session in this repository may have saved the
   // party (or this campaign) since, and its XP, records and ledger lines stay.
   // A read that fails writes nothing, so a party never loses what it earned.
   try {
-    const pr = await read($, progress)
-    const p = (await saveKey($, storeKey('progress'), pr)) as Partial<Progress>
+    // The party record this session holds must be a real continuation of what
+    // it loaded: XP never falls and records are never removed. If it isn't (it
+    // went blank under a reload), nothing is merged from it: the stored record
+    // stands and this session takes it up.
+    const pkey = storeKey('progress')
+    let pr = await read($, progress)
+    const loss = partyLoss(base.get(pkey), pr)
+    if (loss) {
+      const theirs = (await $.store.get(pkey)) as Partial<Progress> | undefined
+      base.set(pkey, theirs ?? blankProgress())
+      pr = { ...blankProgress(), ...(theirs ?? {}) }
+      await update($, progress, () => pr)
+      await guardWarning($, `this session's copy of the party went wrong (${loss}), so it wasn't saved. The stored record stands, and this session has taken it up`)
+    }
+    const p = (await saveKey($, pkey, pr, partyBroken)) as Partial<Progress>
     if (!sameValue(p, pr)) await update($, progress, () => ({ ...blankProgress(), ...p }))
     // A quest underway carries its holder's mark, so other sessions leave it alone.
     const held = await read($, campaign)
     const c = held && held.quest && !held.completed ? { ...held, holder: { session: me, seen: Date.now() } } : held
     const cm = (await saveKey($, tableKey('campaign'), c)) as Campaign | null
     if (!sameValue(cm, c)) await update($, campaign, () => (cm ? { ...blankCampaign(), ...cm } : null))
-    const r = await read($, rolls)
+    const r = await keepLines($, tableKey('rolls'), await read($, rolls), 50, 'rolls')
     const rm = (await saveKey($, tableKey('rolls'), r.slice(-50))) as Roll[]
     if (!sameValue(rm, r)) await update($, rolls, () => rm)
-    const l = await read($, ledger)
+    const l = await keepLines($, tableKey('ledger'), await read($, ledger), 500, 'ledger')
     const lm = (await saveKey($, tableKey('ledger'), l.slice(-500))) as LedgerEntry[]
     if (!sameValue(lm, l)) await update($, ledger, () => lm)
     const m = await read($, campaignMap)
@@ -832,6 +918,24 @@ async function writeLedgerFile($: EngineInterface): Promise<void> {
   }
   const text = `${lines.join('\n')}\n`
   const path = inProject(questFile('ledger.md'))
+  // The file never loses a line: any the new text would drop (the oldest, past
+  // the ledger's cap) go to the archive first.
+  try {
+    const existing = await $.fs.read(path)
+    const dropped = typeof existing === 'string' ? droppedEntries(existing, text) : []
+    if (dropped.length > 0) {
+      const archive = inProject(questFile('ledger-archive.md'))
+      let prior = ''
+      try {
+        prior = await $.fs.read(archive)
+      } catch {
+        prior = '# Campaign ledger archive\n\nLines that rolled off ledger.md, oldest first.\n'
+      }
+      await $.fs.write(archive, `${prior.replace(/\n*$/, '\n')}${dropped.join('\n')}\n`)
+    }
+  } catch {
+    // No file yet, or it couldn't be read: nothing to archive.
+  }
   let failure = ''
   // One retry: a write can collide with another of this session's own (EBUSY).
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -1011,13 +1115,21 @@ export const register: Register = (on, options) => {
       // The list of other campaigns is a convenience.
     }
     if (mp && typeof mp === 'object') await update($, campaignMap, () => mp as CampaignMap)
-    if (pr && typeof pr === 'object') await update($, progress, () => ({ ...blankProgress(), ...(pr as Partial<Progress>) }))
-    if (c && typeof c === 'object') await update($, campaign, () => ({ ...blankCampaign(), ...(c as Partial<Campaign>) }))
-    if (Array.isArray(r)) await update($, rolls, () => r as Roll[])
-    if (Array.isArray(l)) {
-      const entries = l as LedgerEntry[]
+    if (loaded) {
+      await backupParty($, homeProgress)
+      if (movedFrom) await backupParty($, found[3])
+    }
+    // What this session holds is exactly what it loaded, blank where nothing was
+    // stored: a copy kept from before a reload, saved against a blank base, would
+    // be added on top of the stored record a second time.
+    if (loaded) {
+      await update($, progress, () => ({ ...blankProgress(), ...(pr && typeof pr === 'object' ? (pr as Partial<Progress>) : {}) }))
+      await update($, campaign, () => (c && typeof c === 'object' ? { ...blankCampaign(), ...(c as Partial<Campaign>) } : null))
+      await update($, rolls, () => (Array.isArray(r) ? (r as Roll[]) : []))
+      const entries = Array.isArray(l) ? (l as LedgerEntry[]) : []
       await update($, ledger, () => entries)
       await update($, round, () => entries.reduce((m, x) => Math.max(m, x.round), 0))
+      if (!mp || typeof mp !== 'object') await update($, campaignMap, () => null)
     }
     if (movedFrom && loaded) {
       const lvl = levelOf((await read($, progress)).xp)
@@ -1350,6 +1462,22 @@ export const register: Register = (on, options) => {
         required: ['failure'],
       },
     }
+
+    await $.tool.register({
+      name: 'backups',
+      title: "The party's backups",
+      isDeferred: false,
+      description:
+        "Snapshots of the party's record (level, XP, the Vault, skill records, the creed, keys and mini bosses), taken whenever a session loads it; the last eight distinct ones are kept for this repository. " +
+        "Call with no fields to list them. To put one back, pass restore with its number and the player's reason: only on the player's word. Restoring replaces the stored party record with the snapshot (the crystal ball's calibration stays as it is), and every session takes it up on its next save.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          restore: { type: 'integer', minimum: 1, maximum: 8, description: 'The snapshot to put back, by its number in the list.' },
+          reason: { type: 'string', description: "The player's reason, in their words." },
+        },
+      },
+    })
 
     await $.tool.register({
       name: 'quests',
@@ -2784,6 +2912,40 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- The short rest: a regroup between rooms ---------------------------------
+
+  // --- Backups of the party's record --------------------------------------------
+
+  on('tool.run', { tool: 'mcp__dungeons__backups' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const stored = (await $.store.get(backupKey())) as Backup[] | undefined
+    const list: Backup[] = Array.isArray(stored) ? [...stored].reverse() : []
+    const when = (t: number) => new Date(t).toISOString().replace('T', ' ').slice(0, 16)
+    const line = (b: Backup, i: number) => `${i + 1}. ${when(b.at)} UTC: level ${levelOf(b.xp).level}, ${b.xp} XP, ${b.skills} skill record${b.skills === 1 ? '' : 's'}, ${b.creed} creed oath${b.creed === 1 ? '' : 's'}`
+    const n = typeof a.restore === 'number' ? Math.floor(a.restore) : 0
+    if (!n) {
+      return { result: list.length ? ["The party's backups, newest first:", ...list.map(line), 'To put one back, ask the player, then pass restore with its number and their reason.'].join('\n') : 'No backups yet: one is taken the next time a session loads the party.' }
+    }
+    const snap = list[n - 1]
+    if (!snap) return { result: `There's no backup ${n}. There are ${list.length}.` }
+    const reason = str(a.reason, 300)
+    if (!reason) return { result: "Only the player restores a backup: pass their reason." }
+    if (!loaded) return { result: "The party's record couldn't be read at the start of this session. Start a new session, then restore." }
+    const key = storeKey('progress')
+    const now = await read($, progress)
+    const value: Progress = Object.assign(blankProgress(), snap.value as Progress, { calibration: now.calibration ?? [] })
+    // Keep what's there now as a backup too, so a restore can itself be undone.
+    await backupParty($, (await $.store.get(key)) ?? now)
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const held = (await $.store.get(key, { isVersioned: true })) as { value: unknown; version: number }
+      const res = await $.store.set(key, value, { ifVersion: held.version })
+      if (res.isSet) break
+    }
+    base.set(key, value)
+    await update($, progress, () => value)
+    await log($, 'DM', 'campaign', `restored the party from the backup of ${when(snap.at)} UTC (level ${levelOf(snap.xp).level}, ${snap.xp} XP), on the player's word: ${reason}`)
+    openPane($)
+    return { result: `The party is restored to ${line(snap, n - 1).slice(3)}. Other sessions take it up on their next save. The record it replaced is kept as a backup.` }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
   // --- Quests in parallel: a slot per quest, one session each -----------------
 
