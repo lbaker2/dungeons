@@ -1802,3 +1802,4 @@ test('a reload that reads no party record never adds the copy it held on top of 
   expect(after.length).toBeLessThanOrEqual(lines + 2)
   expect(after.filter(x => /took the quest/.test(x.text))).toHaveLength(1)
 })
+

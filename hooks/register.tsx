@@ -1028,6 +1028,73 @@ export const register: Register = (on, options) => {
   creedEverywhere = creedOption(opt('creed'))
   // --- Session ------------------------------------------------------------
 
+  // A conversation swap (/clear, /resume, /branch, a rewind) doesn't reload the
+  // plugin or raise session.start, but the session's values start over: what the
+  // table held is blank afterwards while the saves' base still holds the party.
+  // Saved before the swap, nothing is written during it, and the party and the
+  // table are read back from the store after it, under the new session's id.
+  // The quest the cleared conversation was playing is still this terminal's.
+  on('session.load', async ($, e, next) => {
+    const wasLoaded = loaded
+    if (wasLoaded) {
+      try {
+        await persist($)
+      } catch {
+        // The store keeps what was last saved.
+      }
+    }
+    loaded = false
+    let r: Awaited<ReturnType<typeof next>>
+    try {
+      r = await next(e)
+    } catch (err) {
+      // The swap didn't happen: this conversation goes on as it was.
+      loaded = wasLoaded
+      throw err
+    }
+    if (r.skip !== undefined) {
+      loaded = wasLoaded
+      return r
+    }
+    if (!wasLoaded || !cwd) return r
+    try {
+      const prior = me
+      me = r.id
+      base.clear()
+      const [cRaw, rRaw, lRaw, pRaw, mRaw] = await Promise.all([
+        $.store.get(tableKey('campaign')),
+        $.store.get(tableKey('rolls')),
+        $.store.get(tableKey('ledger')),
+        $.store.get(storeKey('progress')),
+        $.store.get(tableKey('map')),
+      ])
+      const [c, rl, l, pr, mp] = scrub([cRaw, rRaw, lRaw, pRaw, mRaw])
+      base.set(storeKey('progress'), pRaw ?? blankProgress())
+      base.set(tableKey('campaign'), c ?? null)
+      base.set(tableKey('rolls'), rl ?? [])
+      base.set(tableKey('ledger'), l ?? [])
+      base.set(tableKey('map'), mp ?? null)
+      await update($, progress, () => ({ ...blankProgress(), ...(pr && typeof pr === 'object' ? (pr as Partial<Progress>) : {}) }))
+      // The quest the cleared conversation held is this one's now.
+      const quest = c && typeof c === 'object' ? ({ ...blankCampaign(), ...(c as Partial<Campaign>) } as Campaign) : null
+      if (quest?.holder && quest.holder.session === prior) quest.holder = { session: me, seen: Date.now() }
+      await update($, campaign, () => quest)
+      await update($, rolls, () => (Array.isArray(rl) ? (rl as Roll[]) : []))
+      const entries = Array.isArray(l) ? (l as LedgerEntry[]) : []
+      await update($, ledger, () => entries)
+      await update($, round, () => entries.reduce((m, x) => Math.max(m, x.round), 0))
+      await update($, campaignMap, () => (mp && typeof mp === 'object' ? (mp as CampaignMap) : null))
+      const names = await campaignNames($)
+      const underway = await underwayOf($)
+      await update($, playing, () => ({ name: active, others: names.filter(n => n !== active), slot, session: me, underway }))
+      loaded = true
+      await log($, 'DM', 'campaign', 'picked the table back up from the store after the conversation was swapped')
+    } catch {
+      // Left unloaded: this conversation writes nothing over the party until a session start reads it.
+    }
+    return r
+  })
+
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
     loaded = false
