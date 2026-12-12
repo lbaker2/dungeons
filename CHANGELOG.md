@@ -2,6 +2,11 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.10.4 (2026-12-12)
+
+**Fixed**
+- **Auto mode can send the Fighter, and seat the Circle, whatever the size of the brief.** Auto mode reviews an Agent call as the DM wrote it, then reviews again any call a plugin's hook rewrites. The plugin appended every brief (the room and its handoff, the creed, house rules, enchantments, the loadout, the codex, a Circle seat, a commission) in the hook that runs before that review, so each dispatch had to pass a second review at its full size, and a long one was too large to show back and was blocked. Now the hook before the review only refuses a dispatch the rules forbid, and sets the agent's effort, a one-word change. The briefs, the model, and every count and ledger line (a room's attempts, a Circle seat, the Artificer's visits, a class's turns, the Oracle's visits) are added once the call is approved and the agent starts, which auto mode doesn't review again. A dispatch the review turns down now counts nothing, so the re-issue matching from 0.9.1 is gone; a section the DM pasted into a brief is still never added twice.
+
 ## 0.10.3 (2026-12-11)
 
 **Fixed**

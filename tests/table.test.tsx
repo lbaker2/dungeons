@@ -1,4 +1,5 @@
 import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { merge3 } from '../hooks/merge'
 import { bodyFiles, leaks, publishes, scannable } from '../hooks/plain'
@@ -20,12 +21,56 @@ const PANE = {
   },
 } as const
 
+// The engine's part of an Agent call, as the tests stand it in. The call is
+// what auto mode reviews, after the plugin's gate; once it's approved the agent
+// starts, and agent.spawn shapes what it starts with. Each record keeps both:
+// the prompt as reviewed (call) and as the agent got it (prompt).
+type Sent = { type: string; call: string; prompt: string; model?: string; effort?: string }
+const standing = new WeakSet<On>()
+function agents(on: On, see?: (s: Sent) => void): Sent[] {
+  const sent: Sent[] = []
+  if (standing.has(on)) return sent
+  standing.add(on)
+  let call: { prompt: string; effort?: string } = { prompt: '' }
+  on('tool.call', { tool: 'Agent' }, (_, e) => {
+    call = { prompt: e.prompt, effort: e.effort }
+    return { result: {} }
+  })
+  on('agent.spawn', (_, e) => {
+    const s = { type: e.subagentType, call: call.prompt, prompt: e.prompt, model: e.model, effort: call.effort }
+    sent.push(s)
+    see?.(s)
+    return { model: e.model ?? 'inherit', agentId: `a${sent.length}` }
+  })
+  return sent
+}
+type Dispatch = { subagent_type: string; description: string; prompt: string; model?: string }
+let calls = 0
+async function dispatch($: Engine, input: Dispatch) {
+  const tool_use_id = `toolu_${++calls}`
+  const r = await $.tool.call({ tool: 'Agent', tool_use_id, ...input } as never)
+  if (r.deny) return r
+  await $.agent.spawn({
+    tool_use_id,
+    prompt: input.prompt,
+    description: input.description,
+    subagentType: input.subagent_type,
+    ...(input.model ? { model: input.model } : {}),
+    provider: { plugin: 'dungeons', tier: 'user' },
+    parentModel: 'claude-opus-5-5',
+    background: false,
+    fork: false,
+  } as never)
+  return r
+}
+
 function engine(on: On, store: Record<string, unknown> = {}) {
   on('command.register', () => ({ value: { command: 'dungeon-table' } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__dungeons__${e.name}` } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  agents(on)
   on('tool.call', () => ({ result: {} }))
   mock.store(on, store)
   return mock.clock(on, { now: Date.UTC(2026, 11, 2, 20, 0) })
@@ -97,8 +142,7 @@ test('a class agent entering the dungeon is written in the ledger', async ($, on
   engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing' } as never)
-  await $.tool.call({
-    tool: 'Agent',
+  await dispatch($, {
     subagent_type: 'dungeons:rogue',
     description: 'Spike the webhook signature',
     prompt: 'Scout it',
@@ -117,7 +161,7 @@ test('the Oracle answers three times a quest, and its prophecy reaches the table
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing' } as never)
 
   const visit = (q: string) =>
-    $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:oracle', description: q, prompt: q })
+    dispatch($, { subagent_type: 'dungeons:oracle', description: q, prompt: q })
 
   for (const q of ['Path A or B?', 'Why did we fail?', 'Ship the backfill?']) {
     expect((await visit(q)).deny).toBeUndefined()
@@ -143,7 +187,7 @@ test("the Hermit's questions reach the table, and nothing else it says does", as
   on('agent.report', (_, e) => ({ text: e.text }))
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing' } as never)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:hermit', description: 'Tavern questions', prompt: 'Billing' })
+  await dispatch($, { subagent_type: 'dungeons:hermit', description: 'Tavern questions', prompt: 'Billing' })
   await $.agent.report({
     agentId: 'h1',
     subagentType: 'dungeons:hermit',
@@ -173,9 +217,9 @@ test('a novice party is held to small quests and its unlocked classes', async ($
   expect(String(rated.result)).toMatch(/Ranger unlocks at level 3/)
   expect(String(rated.result)).toMatch(/Party: Fighter \[rails-migrations\]$/m)
 
-  const rogue = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:rogue', description: 'Spike it', prompt: 'x' })
+  const rogue = await dispatch($, { subagent_type: 'dungeons:rogue', description: 'Spike it', prompt: 'x' })
   expect(rogue.deny).toMatch(/Rogue unlocks at level 2/)
-  const paladin = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:paladin', description: 'Saves', prompt: 'x' })
+  const paladin = await dispatch($, { subagent_type: 'dungeons:paladin', description: 'Saves', prompt: 'x' })
   expect(paladin.deny).toBeUndefined()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -439,7 +483,7 @@ test('the Fighter takes the ready check before the crawl, and holds at the door 
   expect(text).toMatch(/r3 Seed data: .* → needs a buff: seed-patterns/)
 
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
-  const held = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
+  const held = await dispatch($, { subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'x' })
   expect(held.deny).toMatch(/held at the door/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -448,15 +492,14 @@ test('the Fighter takes the ready check before the crawl, and holds at the door 
 
   const waved = await $.tool.call({ tool: 'mcp__dungeons__ready_check', override: 'Spike on RLS first; we accept the risk on r2.' } as never)
   expect(String(waved.result)).toMatch(/waved the party through/)
-  const goes = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'Room: r1' })
+  const goes = await dispatch($, { subagent_type: 'dungeons:fighter', description: 'Build r1', prompt: 'Room: r1' })
   expect(goes.deny).toBeUndefined()
 })
 
 test("the player's enchantments ride the Fighter's blade into the ready check and the brief", async ($, on) => {
   let brief = ''
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     brief = e.prompt
-    return { result: {} }
   })
   engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -491,7 +534,7 @@ test("the player's enchantments ride the Fighter's blade into the ready check an
   expect(String(again.result)).toMatch(/r2 Invite email: .* ✦ e1, e2, e3/)
 
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Build r2', prompt: 'Room: r2\nBuild the invite email.' })
+  await dispatch($, { subagent_type: 'dungeons:fighter', description: 'Build r2', prompt: 'Room: r2\nBuild the invite email.' })
   expect(brief).toMatch(/Build the invite email\.\n\nYour room, and only this room: r2 \(2 of 2\)[\s\S]*\n\n## Enchantments on the blade/)
   expect(brief).toMatch(/- e1 \(Invite email\): Reuse the mailer/)
 
@@ -525,7 +568,7 @@ test('without Jev the crystal ball falls back to its seer, and played rooms scor
   const dark = await $.tool.call({ tool: 'mcp__dungeons__gaze', rooms: [{ id: 'r1', spec: 'POST /invites' }, { id: 'r2', spec: 'Send the email' }] } as never)
   expect(String(dark.result)).toMatch(/stays dark: Jev isn't set up/)
   expect(String(dark.result)).toMatch(/dispatch dungeons:crystal-ball/)
-  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:crystal-ball', description: 'Read the rooms', prompt: 'x' })).deny).toBeUndefined()
+  expect((await dispatch($, { subagent_type: 'dungeons:crystal-ball', description: 'Read the rooms', prompt: 'x' })).deny).toBeUndefined()
 
   const read = await $.tool.call({
     tool: 'mcp__dungeons__gaze',
@@ -669,9 +712,8 @@ test('a plan quest’s ready check judges writing and filing, not the slots its 
 
 test('evidence tied to a skill counts only while the party carries it, and its record weighs in', async ($, on) => {
   let brief = ''
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     brief = e.prompt
-    return { result: {} }
   })
   const records = [{ name: 'stripe-billing', quests: 4, wins: 4, fails: 0 }, { name: 'old-mailer', quests: 4, wins: 1, fails: 3 }]
   engine(on, { 'progress:/repo': { xp: 150, skills: records, history: [], levelUp: null, classes: {}, roundTables: [] } })
@@ -712,7 +754,7 @@ test('evidence tied to a skill counts only while the party carries it, and its r
   expect(again).toMatch(/A\) Old mailer: DC 10, [-−]1 → 50%/)
 
   // The Wizard is briefed with the loadout and each skill's record.
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Rate the rooms', prompt: 'Rate them.' })
+  await dispatch($, { subagent_type: 'dungeons:wizard', description: 'Rate the rooms', prompt: 'Rate them.' })
   expect(brief).toMatch(/## The party's loadout/)
   expect(brief).toMatch(/Fighter: stripe-billing ★ attuned, old-mailer ⚠ flagged/)
 })
@@ -986,9 +1028,8 @@ test('the map page gets the quest\'s rooms, with every estimate and how each wen
 
 test('a fresh Fighter per room, and the party rests between rooms with the Bard\'s handoff', async ($, on) => {
   let brief = ''
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     brief = e.prompt
-    return { result: {} }
   })
   on('agent.report', (_, e) => ({ text: e.text }))
   engine(on, { 'progress:/repo': { xp: 150, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
@@ -997,7 +1038,7 @@ test('a fresh Fighter per room, and the party rests between rooms with the Bard\
   await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Invite endpoint', dc: 8 }, { id: 'r2', name: 'Invite email', dc: 8 }, { id: 'r3', name: 'Accept page', dc: 8 }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }, { id: 'r2', confidence: 75 }, { id: 'r3', confidence: 75 }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
-  const send = (prompt: string) => $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'Crawl', prompt })
+  const send = (prompt: string) => dispatch($, { subagent_type: 'dungeons:fighter', description: 'Crawl', prompt })
 
   // The whole dungeon in one brief is held at the door.
   expect((await send('Build r1, r2 and r3.')).deny).toMatch(/One room per Fighter/)
@@ -1066,9 +1107,8 @@ test('a party kept under an old folder key is found and brought to the repositor
 
 test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and what is open becomes fog', async ($, on) => {
   const sent: { type: string; model?: string; prompt: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ type: e.subagent_type ?? '', model: e.model, prompt: e.prompt })
-    return { result: {} }
+  agents(on, e => {
+    sent.push({ type: e.type, model: e.model, prompt: e.prompt })
   })
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -1106,7 +1146,7 @@ test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and wh
   expect(convened).toMatch(/sits with 3 seats/)
 
   // Each Wizard sent in takes a seat, on Sonnet, blind; once the seats are full, Wizards come as themselves.
-  for (let i = 0; i < 4; i++) await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Plan it', prompt: 'Plan the leases.' })
+  for (let i = 0; i < 4; i++) await dispatch($, { subagent_type: 'dungeons:wizard', description: 'Plan it', prompt: 'Plan the leases.' })
   const wizards = sent.filter(s => s.type === 'dungeons:wizard')
   expect(wizards.slice(0, 3).map(w => w.model)).toEqual(['sonnet', 'sonnet', 'sonnet'])
   expect(wizards[1]?.prompt).toMatch(/## The Circle of Wizards: seat 2 of 3/)
@@ -1146,10 +1186,10 @@ test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and wh
   expect(one).not.toMatch(/Seat 2/)
 
   // The Archmage waits for two plans, then gets them all in its brief.
-  const tooSoon = await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
+  const tooSoon = await dispatch($, { subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
   expect(tooSoon.deny).toMatch(/1 of 3 are in/)
   await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'plan', seat: 2, approach: 'Leases in Redis with a TTL.', trial: trial.map(t => ({ ...t, stop: t.stop || 'A fencing token checked on write', cite: t.cite || 's1' })) } as never)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
+  await dispatch($, { subagent_type: 'dungeons:archmage', description: 'Rule', prompt: 'Rule on the plans.' })
   const arch = sent.at(-1)
   expect(arch?.prompt).toMatch(/## The Circle's plans \(2 of 3\)/)
   expect(arch?.prompt).toMatch(/A stalled worker wakes after its lease expired and writes → \(nothing stops it\)/)
@@ -1182,7 +1222,7 @@ test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and wh
   // Now rooms can be planned, and the boss is handed the trial.
   const planned = String((await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Lease table', dc: 12 }] } as never)).result)
   expect(planned).toMatch(/1 rooms planned/)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:boss', description: 'Fight', prompt: 'Review the diff.' })
+  await dispatch($, { subagent_type: 'dungeons:boss', description: 'Fight', prompt: 'Review the diff.' })
   expect(sent.at(-1)?.prompt).toMatch(/## The Circle's failure trial[\s\S]*A worker crashes holding a lease → The lease expires and the job is claimed again \[app\/jobs\/lease\.rb:12\]/)
   expect(sent.at(-1)?.prompt).not.toMatch(/A stalled worker wakes/)
 
@@ -1198,7 +1238,6 @@ test('the Circle of Wizards plans a hard quest blind, the Archmage rules, and wh
 })
 
 test('a Circle in full agreement earns its modifier, and only the player skips the Circle', async ($, on) => {
-  on('tool.call', { tool: 'Agent' }, () => ({ result: {} }))
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Export to CSV', questDc: 13, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
@@ -1301,6 +1340,7 @@ function sharedEngine(on: On, seed: Record<string, unknown> = {}) {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  agents(on)
   on('tool.call', () => ({ result: {} }))
   mock.clock(on, { now: Date.UTC(2026, 11, 2, 20, 0) })
   return sharedStore(on, seed)
@@ -1426,9 +1466,8 @@ test('the plain-words check finds body files and ignores paths and links', () =>
 
 test('the party swears a creed: every quest, every agent it binds, and no buff slot', async ($, on) => {
   const sent: { type: string; prompt: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt })
-    return { result: {} }
+  agents(on, e => {
+    sent.push({ type: e.type, prompt: e.prompt })
   })
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -1445,8 +1484,8 @@ test('the party swears a creed: every quest, every agent it binds, and no buff s
   expect(mustered).toMatch(/Party: Bard \[changelog\], Fighter \[tdd\]/)
 
   // Every agent it binds is told to load it; others aren't told about oaths that don't bind them.
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'Tell the tale', prompt: 'Write the PR.' })
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:paladin', description: 'Saves', prompt: 'Review.' })
+  await dispatch($, { subagent_type: 'dungeons:bard', description: 'Tell the tale', prompt: 'Write the PR.' })
+  await dispatch($, { subagent_type: 'dungeons:paladin', description: 'Saves', prompt: 'Review.' })
   expect(sent[0]?.prompt).toMatch(/## The party's creed[\s\S]*- my-writing-style: How I write, always\.[\s\S]*- commit-style/)
   expect(sent[1]?.prompt).toMatch(/- commit-style/)
   expect(sent[1]?.prompt).not.toMatch(/my-writing-style/)
@@ -1470,9 +1509,8 @@ test('the party swears a creed: every quest, every agent it binds, and no buff s
 
 test('a creed in the plugin options binds every party the player leads', { options: { creed: 'my-writing-style:bard, plain-prs' } }, async ($, on) => {
   const sent: string[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     sent.push(e.prompt)
-    return { result: {} }
   })
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -1480,7 +1518,7 @@ test('a creed in the plugin options binds every party the player leads', { optio
   expect(read).toMatch(/my-writing-style \(Bard\): from your plugin options/)
   expect(read).toMatch(/plain-prs \(the whole party\)/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'forsake', name: 'plain-prs', reason: 'x' } as never)).result)).toMatch(/plugin's creed option/)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'PR', prompt: 'Write it.' })
+  await dispatch($, { subagent_type: 'dungeons:bard', description: 'PR', prompt: 'Write it.' })
   expect(sent[0]).toMatch(/- my-writing-style\n- plain-prs/)
 })
 
@@ -1493,9 +1531,8 @@ test('creeds combine: an oath in both counts once, for the classes either names'
 
 test('the Artificer crafts commissions: the party names the need, a trial proves it, and only a commission is forged', async ($, on) => {
   const sent: { type: string; prompt: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt })
-    return { result: {} }
+  agents(on, e => {
+    sent.push({ type: e.type, prompt: e.prompt })
   })
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -1503,7 +1540,7 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
 
   // Nothing to forge without a commission.
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', name: 'tdd', change: 'x', trial: 'passed' } as never)).result)).toMatch(/none is open/)
-  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Fix tdd.' })).deny).toMatch(/none is open/)
+  expect((await dispatch($, { subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Fix tdd.' })).deny).toMatch(/none is open/)
 
   const table = String(
     (
@@ -1522,8 +1559,8 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
   expect(table).toMatch(/Commissions missing why or done-when: w2/)
 
   // The Artificer is briefed with the commission it's sent for, and needs one named when several are open.
-  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Craft the next one.' })).deny).toMatch(/name it in the brief \(w1 webhooks, w2 tdd\)/)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w1', prompt: 'Craft commission w1.' })
+  expect((await dispatch($, { subagent_type: 'dungeons:artificer', description: 'Craft', prompt: 'Craft the next one.' })).deny).toMatch(/name it in the brief \(w1 webhooks, w2 tdd\)/)
+  await dispatch($, { subagent_type: 'dungeons:artificer', description: 'Craft w1', prompt: 'Craft commission w1.' })
   const brief = sent.at(-1)?.prompt ?? ''
   expect(brief).toMatch(/### w1: a new skill, webhooks/)
   expect(brief).toMatch(/Why: A replay double-charged a test account\./)
@@ -1539,8 +1576,8 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w1', change: 'again', trial: 'passed' } as never)).result)).toMatch(/already forged/)
 
   // Three visits without a passing trial and the commission goes back to the player.
-  for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })
-  expect((await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })).deny).toMatch(/w2 had 3 visits without a passing trial/)
+  for (let i = 0; i < 3; i++) await dispatch($, { subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })
+  expect((await dispatch($, { subagent_type: 'dungeons:artificer', description: 'Craft w2', prompt: 'w2 again.' })).deny).toMatch(/w2 had 3 visits without a passing trial/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__forge', commission: 'w2', withdraw: 'The rule belongs in the creed instead.' } as never)).result)).toMatch(/w2 is withdrawn/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -1549,60 +1586,66 @@ test('the Artificer crafts commissions: the party names the need, a trial proves
   await ui.unmount()
 })
 
-test('a dispatch re-issued with the hook\'s own output settles: no section twice, no counter moved', async ($, on) => {
-  const sent: { type: string; prompt: string; model?: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ type: e.subagent_type ?? '', prompt: e.prompt, model: e.model })
-    return { result: {} }
-  })
+test('auto mode reviews a dispatch as the DM wrote it; the briefs and the counting wait for the agent to start', async ($, on) => {
+  const sent = agents(on)
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__creed', action: 'swear', name: 'my-writing-style', why: 'Always.' } as never)
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Leases', questDc: 15, stage: 'scout', party: [{ class: 'Wizard' }, { class: 'Fighter' }] } as never)
-  const send = (type: string, prompt: string, model?: string) => $.tool.call({ tool: 'Agent', subagent_type: `dungeons:${type}`, description: 'Go', prompt, ...(model ? { model } : {}) } as never)
-  const again = async (type: string) => {
-    const first = sent.at(-1)!
-    const r = await send(type, first.prompt, first.model)
+  const send = (type: string, prompt: string) => dispatch($, { subagent_type: `dungeons:${type}`, description: 'Go', prompt })
+  // A call the review turns down: the gate passes it, and no agent starts.
+  const refused = async (type: string, prompt: string) => {
+    const r = await $.tool.call({ tool: 'Agent', subagent_type: `dungeons:${type}`, description: 'Go', prompt } as never)
     expect(r.deny).toBeUndefined()
-    const second = sent.at(-1)!
-    expect(second.prompt).toBe(first.prompt)
-    expect(second.model).toBe(first.model)
   }
 
-  // A plain Wizard: creed and loadout once each.
+  // The reviewed call is the DM's prompt; the agent gets the creed and loadout once.
   await send('wizard', 'Map the code.')
+  expect(sent.at(-1)!.call).toBe('Map the code.')
+  expect(sent.at(-1)!.prompt).toMatch(/^Map the code\.\n\n/)
   expect(sent.at(-1)!.prompt.match(/## The party's loadout/g)).toHaveLength(1)
-  await again('wizard')
-  await again('wizard')
+  expect(sent.at(-1)!.prompt).toMatch(/## The party's creed/)
+  // A section the DM pasted in isn't added again.
+  await send('wizard', `Map it.\n\n${sent.at(-1)!.prompt.split('\n\n').slice(1).join('\n\n')}`)
+  expect(sent.at(-1)!.prompt.match(/## The party's loadout/g)).toHaveLength(1)
 
-  // A Circle seat keeps its seat and model; the next Wizard gets seat 2, not 4.
+  // Circle seats go to Wizards that start: two refused calls take no seat.
   await $.tool.call({ tool: 'mcp__dungeons__codex', topic: 'Leases', blueprint: 'Lease rows.', sources: [{ title: 'Docs', ref: 'https://example.com/docs', tier: 'canon' }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'convene' } as never)
+  await refused('wizard', 'Plan it.')
+  await refused('wizard', 'Plan it.')
   await send('wizard', 'Plan it.')
+  expect(sent.at(-1)!.call).toBe('Plan it.')
   expect(sent.at(-1)!.prompt).toMatch(/seat 1 of 3/)
   expect(sent.at(-1)!.model).toBe('sonnet')
-  await again('wizard')
-  await again('wizard')
   await send('wizard', 'Plan it.')
   expect(sent.at(-1)!.prompt).toMatch(/seat 2 of 3/)
   expect(String((await $.tool.call({ tool: 'mcp__dungeons__circle' } as never)).result)).toMatch(/2 Wizards sent in/)
 
-  // The Artificer's visits don't move on a re-issue: five retries, never set down.
+  // The Artificer's visits count only when it starts: five refused calls, never set down.
   await $.tool.call({ tool: 'mcp__dungeons__round_table', seats: [{ seat: 'Fighter', says: 'x', worked: 'y' }], proposals: [{ skill: 'tdd', change: 'Name the case first.', why: 'w', doneWhen: 'd', status: 'approved' }] } as never)
+  for (let i = 0; i < 5; i++) await refused('artificer', 'Craft w1.')
+  expect((await send('artificer', 'Craft w1.')).deny).toBeUndefined()
+  expect(sent.at(-1)!.prompt).not.toMatch(/This is visit/)
+  await refused('artificer', 'Craft w1.')
   await send('artificer', 'Craft w1.')
-  for (let i = 0; i < 5; i++) await again('artificer')
+  expect(sent.at(-1)!.prompt).toMatch(/This is visit 2 of 3/)
 
-  // A Fighter's room: one attempt recorded however often it's re-issued.
+  // A Fighter's room: the reviewed call carries only its effort, and an attempt
+  // is recorded when the Fighter starts, not when the call is reviewed.
   await $.tool.call({ tool: 'mcp__dungeons__circle', action: 'skip', reason: 'Test.' } as never)
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__plan_rooms', rooms: [{ id: 'r1', name: 'Endpoint', dc: 8 }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__ready_check', rooms: [{ id: 'r1', confidence: 80 }] } as never)
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  await refused('fighter', 'Room: r1\nBuild it.')
+  await refused('fighter', 'Room: r1\nBuild it.')
   await send('fighter', 'Room: r1\nBuild it.')
+  expect(sent.at(-1)).toMatchObject({ call: 'Room: r1\nBuild it.', effort: 'medium', model: 'sonnet' })
+  expect(sent.at(-1)!.prompt).toMatch(/Your room, and only this room: r1 \(1 of 1\)/)
+  expect(sent.at(-1)!.prompt).not.toMatch(/Attempt/)
   expect(sent.at(-1)!.prompt.match(/## The party's creed/g)).toHaveLength(1)
-  await again('fighter')
-  await again('fighter')
-  // A new dispatch into the same room is its second attempt, not its fourth.
+  // A new Fighter into the same room is its second attempt.
   await send('fighter', 'Room: r1\nTry again.')
   expect(sent.at(-1)!.prompt).toMatch(/Attempt 2: the last one needed a retreat/)
 })
@@ -1612,9 +1655,8 @@ test('house rules follow a skill wherever it loads, and agents get them for the 
   on('fs.read', (_, e, next) => (String(e.path).endsWith('.dungeons/house-rules.md') ? { value: house } : next(e)))
   on('tool.call', { tool: 'Skill' }, (_, e) => ({ result: { success: true, commandName: e.skill } }))
   const sent: string[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     sent.push(e.prompt)
-    return { result: {} }
   })
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -1627,7 +1669,7 @@ test('house rules follow a skill wherever it loads, and agents get them for the 
   expect(other.context ?? []).toHaveLength(0)
 
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Billing', questDc: 10, stage: 'scout' } as never)
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:wizard', description: 'Plan', prompt: 'Plan it.' })
+  await dispatch($, { subagent_type: 'dungeons:wizard', description: 'Plan', prompt: 'Plan it.' })
   expect(sent.at(-1)).toMatch(/## House rules[\s\S]*### dungeons:dice\n- Rooms rated below 85%: lower the DC by 2\./)
   expect(sent.at(-1)).not.toMatch(/No em dashes/)
 })
@@ -1635,9 +1677,8 @@ test('house rules follow a skill wherever it loads, and agents get them for the 
 test('a second session takes its own quest slot: two quests in one campaign, side by side', async ($, on) => {
   on('session.id', () => ({ value: 'sess-B' }))
   const briefs: string[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
+  agents(on, e => {
     briefs.push(e.prompt)
-    return { result: {} }
   })
   const store = sharedEngine(on, {
     'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] },
@@ -1661,7 +1702,7 @@ test('a second session takes its own quest slot: two quests in one campaign, sid
   await ui.unmount()
 
   // Agents on this quest are told its own files.
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:bard', description: 'Tale', prompt: 'Tell it.' })
+  await dispatch($, { subagent_type: 'dungeons:bard', description: 'Tale', prompt: 'Tell it.' })
   expect(briefs.at(-1)).toMatch(/## This quest's files[\s\S]*\.dungeons\/ledger-q2\.md/)
 
   // Another session's live quest isn't taken without the player's word.
@@ -1691,11 +1732,7 @@ test('two sessions starting quests at once each keep their own: the second moves
 })
 
 test("a Fighter's model and effort follow its room's DC, and scoring shows who built what", async ($, on) => {
-  const sent: { prompt: string; model?: string; effort?: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ prompt: e.prompt, model: e.model, effort: e.effort })
-    return { result: {} }
-  })
+  const sent = agents(on)
   engine(on, { 'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Invites', questDc: 10, stage: 'scout', party: [{ class: 'Fighter' }] } as never)
@@ -1704,16 +1741,16 @@ test("a Fighter's model and effort follow its room's DC, and scoring shows who b
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
   const rest = (room: string) => $.tool.call({ tool: 'mcp__dungeons__short_rest', room, handoff: `Built ${room}.` } as never)
 
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r1', prompt: 'Room: r1' })
+  await dispatch($, { subagent_type: 'dungeons:fighter', description: 'r1', prompt: 'Room: r1' })
   expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'medium' })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r1', cleared: true }] } as never)
   await rest('r1')
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r2', prompt: 'Room: r2' })
+  await dispatch($, { subagent_type: 'dungeons:fighter', description: 'r2', prompt: 'Room: r2' })
   expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'high' })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r2', cleared: false }] } as never)
   await rest('r2')
   // The DM can name a model for a room when the player asks.
-  await $.tool.call({ tool: 'Agent', subagent_type: 'dungeons:fighter', description: 'r3', prompt: 'Room: r3', model: 'sonnet' } as never)
+  await dispatch($, { subagent_type: 'dungeons:fighter', description: 'r3', prompt: 'Room: r3', model: 'sonnet' })
   expect(sent.at(-1)).toMatchObject({ model: 'sonnet', effort: 'high' })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', roomResults: [{ id: 'r3', cleared: true }] } as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -1724,15 +1761,11 @@ test("a Fighter's model and effort follow its room's DC, and scoring shows who b
 })
 
 test('the Cleric scales with the room it mends; the Paladin and Rogue think harder on a hard quest', async ($, on) => {
-  const sent: { type: string; model?: string; effort?: string }[] = []
-  on('tool.call', { tool: 'Agent' }, (_, e) => {
-    sent.push({ type: e.subagent_type ?? '', model: e.model, effort: e.effort })
-    return { result: {} }
-  })
+  const sent = agents(on)
   engine(on, { 'progress:/repo': { xp: 2000, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Ledger export', questDc: 12, stage: 'scout', party: [{ class: 'Fighter' }, { class: 'Cleric' }, { class: 'Paladin' }, { class: 'Rogue' }] } as never)
-  const send = (type: string, prompt = 'Go.') => $.tool.call({ tool: 'Agent', subagent_type: `dungeons:${type}`, description: type, prompt } as never)
+  const send = (type: string, prompt = 'Go.') => dispatch($, { subagent_type: `dungeons:${type}`, description: type, prompt })
   await send('paladin')
   await send('rogue')
   expect(sent.slice(-2).map(x => x.effort)).toEqual([undefined, undefined])

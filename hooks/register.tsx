@@ -177,31 +177,15 @@ function loadoutBrief(c: Campaign, records: SkillRecord[]): string {
 }
 
 // What the plugin appends to a class's brief is a set of sections, each named by
-// its heading up to the first ':' or '('. In auto mode a refused dispatch comes
-// back with the hook's own output in it: a prompt that already holds one of
-// these is a re-issue, which gets only the sections it lacks, moves no counter
-// and writes no ledger line, so the call settles and can be approved.
+// its heading up to the first ':' or '('. A brief that already holds a section
+// (the DM pasted one in) doesn't get it twice.
 const briefKey = (section: string) => (section.split('\n')[0] ?? '').replace(/[:(].*$/, '').trim()
-const BRIEF_KEYS = [
-  "## The party's creed",
-  "## The party's loadout",
-  '## Enchantments on the blade',
-  '## The Circle of Wizards',
-  '## The codex',
-  '## Your commission',
-  "## The Circle's plans",
-  "## The Circle's failure trial",
-  '## House rules',
-  "## This quest's files",
-  'Your room, and only this room',
-]
 // A quest in a parallel slot keeps its own ledger and codex: the agents are told
 // where, since the skills name the first slot's files.
 const questFilesBrief = () =>
   slot
     ? `## This quest's files\nThis quest runs alongside others in the campaign, in slot ${slot}. Its ledger is ${questFile('ledger.md')} and its codex ${questFile('codex.md')}: read those wherever a skill says .dungeons/ledger.md or .dungeons/codex.md. Leave the other quests' files alone.`
     : ''
-const isReissue = (prompt: string) => BRIEF_KEYS.some(k => prompt.includes(k))
 const freshSections = (prompt: string, sections: string[]) => sections.filter(x => x && !prompt.includes(briefKey(x)))
 
 const ENCHANTMENT_BRIEF: Record<string, string> = {
@@ -1016,6 +1000,100 @@ function upsertSkill(skills: SkillRecord[], name: string, patch: Partial<SkillRe
 // ---------------------------------------------------------------------------
 // Module
 // ---------------------------------------------------------------------------
+
+// The class agents' dispatch: what refuses one and what effort it carries.
+const roomNamed = (prompt: string) => /^\s*room:\s*([A-Za-z0-9_-]+)\s*$/im.exec(prompt)?.[1] ?? ''
+const crawlOf = (c: Campaign) => c.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
+const crawling = (c: Campaign | null): c is Campaign => !!c && c.stage === 'crawl' && (c.readiness?.ready ?? false) && c.rooms.length > 0
+// The effort the gate set, by tool call, so the room's record names it.
+const effortSet = new Map<string, string>()
+
+// Why this dispatch can't go, or undefined. Both steps ask: the gate first,
+// then agent.spawn again, in case the table moved between them.
+async function refusal($: EngineInterface, cls: string, prompt: string): Promise<string | undefined> {
+  const prog = await read($, progress)
+  const lvl = levelOf(prog.xp)
+  if (!ALWAYS.includes(cls) && !isUnlocked(cls, lvl.level)) {
+    await log($, titleCase(cls), 'turn', `is still locked: ${lockMessage(cls, lvl.level, prog.xp)}`)
+    return `${lockMessage(cls, lvl.level, prog.xp)} Use an unlocked class for this.`
+  }
+  const cur = await read($, campaign)
+  if (cls === 'fighter' && cur && cur.stage === 'crawl') {
+    if (!(cur.readiness?.ready ?? false)) {
+      await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')
+      return 'The Fighter is held at the door: the ready check hasn\'t passed. Have the Wizard record the rooms (plan_rooms), dispatch the Fighter in the scout stage to take the ready check (ready_check), and resolve every room. Only the player can wave the party through.'
+    }
+    if (cur.rooms.length > 0) {
+      // One room per Fighter, and a short rest between rooms, so no Fighter
+      // carries a whole dungeon in its head.
+      const room = cur.rooms.find(r => r.id === roomNamed(prompt))
+      if (!room) {
+        await log($, 'Fighter', 'turn', 'was held at the door: the brief named no single room')
+        return `One room per Fighter. Start the brief with a line "Room: <id>" naming the one room this Fighter clears (${cur.rooms.map(r => r.id).join(', ')}). Each room gets a fresh Fighter, with a short rest between rooms (dungeons:crawl).`
+      }
+      const cr = crawlOf(cur)
+      const startedIds = [...new Set(cr.started.map(x => x.id))]
+      const owed = startedIds.filter(id => id !== room.id && (cur.resolved.includes(id) || cr.finished.includes(id)) && !cr.rested.includes(id))
+      if (owed.length > 0) {
+        await log($, 'Fighter', 'turn', `was held at the door of ${room.id}: the party hasn't rested after ${owed.join(', ')}`)
+        return `Take a short rest first. The Bard writes the handoff for ${owed.join(', ')} (what was built, the commit, what surprised, what the next room needs), and the DM records it with short_rest. Then send a fresh Fighter into ${room.id}.`
+      }
+    }
+  }
+  if (cls === 'artificer' && !prompt.includes('## Your commission')) {
+    const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
+    const mine = commissionsNamed(prompt, open)
+    if (mine.length === 0) {
+      await log($, 'Artificer', 'turn', 'stayed at the workbench: no commission named')
+      return open.length
+        ? `The Artificer crafts one commission at a time: name it in the brief (${open.map(x => `${x.id} ${x.skill}`).join(', ')}).`
+        : 'The Artificer crafts commissions, and none is open. Skill changes start at the Round Table: the party names the need and why, and the player approves it.'
+    }
+    const spent = mine.filter(x => x.rounds >= WORKSHOP.rounds)
+    if (spent.length > 0) {
+      await log($, 'Artificer', 'turn', `set down ${spent.map(x => x.id).join(', ')}: ${WORKSHOP.rounds} visits without a passing trial`)
+      return `${spent.map(x => x.id).join(', ')} had ${WORKSHOP.rounds} visits without a passing trial. Bring it back to the player: sharpen the need, skip the trial on their word, or withdraw it (forge, withdraw).`
+    }
+  }
+  if (cls === 'archmage') {
+    const ci = cur?.circle ?? null
+    if (!ci || ci.skipped || ci.plans.length < 2) {
+      await log($, 'Archmage', 'turn', 'was not disturbed: the Circle has fewer than two plans')
+      return ci && !ci.skipped
+        ? `The Archmage rules on the Circle's plans, and ${ci.plans.length} of ${ci.size} are in. Wait for the Wizards to record theirs (circle, action "plan").`
+        : 'The Archmage rules on the Circle\'s plans, and no Circle is sitting. Convene one first (circle, action "convene").'
+    }
+  }
+  if (cls === 'oracle') {
+    const c = (await read($, campaign)) ?? blankCampaign()
+    if (c.oracleVisits <= 0) {
+      await log($, 'Oracle', 'turn', `turned away a visitor: no visits left this quest`)
+      return `The Oracle has spoken ${ORACLE_VISITS} times this quest and will not speak again until the next one. Decide with the player, or let the dice decide.`
+    }
+  }
+  return undefined
+}
+
+// The effort a dispatch should carry, when the DM named none: the Fighter's
+// and the Cleric's follow the room's DC; the Paladin and Rogue think harder on
+// a hard quest.
+async function effortFor($: EngineInterface, cls: string, prompt: string): Promise<'medium' | 'high' | undefined> {
+  const cur = await read($, campaign)
+  if (!cur) return undefined
+  if (cls === 'fighter' && crawling(cur)) {
+    const room = cur.rooms.find(r => r.id === roomNamed(prompt))
+    return room ? fighterGear(room.dc).effort : undefined
+  }
+  if (cls === 'cleric') return fighterGear(mendingDc(cur)).effort
+  if ((cls === 'paladin' || cls === 'rogue') && cur.questDc >= 15) return 'high'
+  return undefined
+}
+// The Cleric mends the room a Fighter is still in, or the quest as a whole.
+const mendingDc = (cur: Campaign) => {
+  const cr = crawlOf(cur)
+  const open = [...cr.started].reverse().find(x => !cr.finished.includes(x.id))
+  return cur.rooms.find(r => r.id === open?.id)?.dc ?? cur.questDc
+}
 
 export const register: Register = (on, options) => {
   const opt = (k: string): string => (typeof options[k] === 'string' ? (options[k] as string).trim() : '')
@@ -3792,191 +3870,133 @@ export const register: Register = (on, options) => {
     return { ...r, context: [...(r.context ?? []), houseNote(e.skill, rules, housePath())] }
   })
 
+  // A class agent's dispatch, in two steps. Auto mode reviews the Agent call as
+  // the DM wrote it, and reviews again any input a hook rewrites, so a brief
+  // appended here has to fit through a second review, and a long one doesn't.
+  // The gate before the review only refuses, and sets the small effort field
+  // (the one thing agent.spawn can't set). The briefs, the model and every
+  // counter and ledger line wait for agent.spawn, which runs once the call is
+  // approved and the agent starts: what it adds is not reviewed again, and
+  // nothing is counted for a dispatch that never started.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const type = e.subagent_type ?? ''
-    if (type.startsWith(`${PLUGIN}:`)) {
-      const cls = classKey(type)
-      const prog = await read($, progress)
-      const lvl = levelOf(prog.xp)
-      if (!ALWAYS.includes(cls) && !isUnlocked(cls, lvl.level)) {
-        await log($, titleCase(cls), 'turn', `is still locked: ${lockMessage(cls, lvl.level, prog.xp)}`)
-        return { deny: `${lockMessage(cls, lvl.level, prog.xp)} Use an unlocked class for this.` }
-      }
-      if (cls === 'fighter') {
-        const cur = await read($, campaign)
-        if (cur && cur.stage === 'crawl' && (cur.readiness?.ready ?? false) && cur.rooms.length > 0) {
-          // One room per Fighter, and a short rest between rooms, so no Fighter
-          // carries a whole dungeon in its head.
-          const named = /^\s*room:\s*([A-Za-z0-9_-]+)\s*$/im.exec(e.prompt)?.[1] ?? ''
-          const room = cur.rooms.find(r => r.id === named)
-          // The same Fighter's dispatch re-issued with this hook's output: it already
-          // carries its room, so it passes as it is, and no attempt is recorded twice.
-          if (room && e.prompt.includes(`Your room, and only this room: ${room.id} `)) return next(e)
-          if (!room) {
-            await log($, 'Fighter', 'turn', 'was held at the door: the brief named no single room')
-            return {
-              deny: `One room per Fighter. Start the brief with a line "Room: <id>" naming the one room this Fighter clears (${cur.rooms.map(r => r.id).join(', ')}). Each room gets a fresh Fighter, with a short rest between rooms (dungeons:crawl).`,
-            }
-          }
-          const cr = cur.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
-          const startedIds = [...new Set(cr.started.map(x => x.id))]
-          const owed = startedIds.filter(id => id !== room.id && (cur.resolved.includes(id) || cr.finished.includes(id)) && !cr.rested.includes(id))
-          if (owed.length > 0) {
-            await log($, 'Fighter', 'turn', `was held at the door of ${room.id}: the party hasn't rested after ${owed.join(', ')}`)
-            return {
-              deny: `Take a short rest first. The Bard writes the handoff for ${owed.join(', ')} (what was built, the commit, what surprised, what the next room needs), and the DM records it with short_rest. Then send a fresh Fighter into ${room.id}.`,
-            }
-          }
-          const n = cur.rooms.indexOf(room) + 1
-          const tries = cr.started.filter(x => x.id === room.id).length
-          // The room's DC sets the Fighter's model and effort, unless the DM named them for this room.
-          const gear = fighterGear(room.dc)
-          const model = e.model ?? gear.model
-          const effort = e.effort ?? gear.effort
-          await update($, campaign, c => (c ? { ...c, crawl: { ...cr, started: [...cr.started, { id: room.id, at: Date.now(), model, effort }], finished: cr.finished.filter(x => x !== room.id) } } : c))
-          const notes = cr.handoffs.slice(-2).map(h => `After ${h.room}: ${h.text}`)
-          const brief = [
-            `Your room, and only this room: ${room.id} (${n} of ${cur.rooms.length}), "${room.name}", DC ${room.dc}, the Wizard's odds ${pct(room.odds)}.${tries > 0 ? ` Attempt ${tries + 1}: the last one needed a retreat.` : ''}`,
-            notes.length ? `The Bard's handoff from the last short rest:\n${notes.join('\n')}` : 'This is the first room: no handoff yet.',
-            `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
-          ].join('\n\n')
-          await log($, 'Fighter', 'turn', `a fresh Fighter (${model}, ${effort} effort) enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
-          await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
-          const lead0 = ENCHANTMENT_BRIEF[cls]
-          const charmed = lead0 !== undefined && (cur.enchantments ?? []).length > 0
-          if (charmed) await log($, 'Fighter', 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
-          const sections = freshSections(e.prompt, [
-            questFilesBrief(),
-            creedBrief('fighter', await creedNow($)),
-            await houseRulesBrief($, 'fighter'),
-            brief,
-            charmed && lead0 !== undefined ? enchantmentBrief(cur, lead0) : '',
-          ])
-          return next({ ...e, model, effort, prompt: `${e.prompt}\n\n${sections.join('\n\n')}` })
-        }
-        if (cur && cur.stage === 'crawl' && !(cur.readiness?.ready ?? false)) {
-          await log($, 'Fighter', 'turn', 'was held at the door: the ready check hasn\'t passed')
-          return {
-            deny:
-              'The Fighter is held at the door: the ready check hasn\'t passed. Have the Wizard record the rooms (plan_rooms), dispatch the Fighter in the scout stage to take the ready check (ready_check), and resolve every room. Only the player can wave the party through.',
-          }
-        }
-      }
-      const again = isReissue(e.prompt)
-      if (!again) await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
-      // What the plugin hands over on its own: the player's enchantments to those
-      // they bind, and the party's loadout to the Wizard who rates the odds.
-      const cur = await read($, campaign)
-      const extra: string[] = []
-      const files = questFilesBrief()
-      if (files) extra.push(files)
-      const oath = creedBrief(cls, await creedNow($))
-      if (oath) extra.push(oath)
-      const house = await houseRulesBrief($, cls)
-      if (house) extra.push(house)
+    if (!type.startsWith(`${PLUGIN}:`)) return next(e)
+    const cls = classKey(type)
+    const no = await refusal($, cls, e.prompt)
+    if (no) return { deny: no }
+    const effort = e.effort ?? (await effortFor($, cls, e.prompt))
+    if (e.tool_use_id && effort) {
+      // Calls the review turned down never start: keep the map small.
+      if (effortSet.size > 50) effortSet.delete(effortSet.keys().next().value ?? '')
+      effortSet.set(e.tool_use_id, effort)
+    }
+    return effort && e.effort !== effort ? next({ ...e, effort }) : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('agent.spawn', async ($, e, next) => {
+    const type = e.subagentType
+    if (!type.startsWith(`${PLUGIN}:`) || e.resume || e.fork) return next(e)
+    const cls = classKey(type)
+    const no = await refusal($, cls, e.prompt)
+    if (no) return { deny: no }
+    const effort = effortSet.get(e.tool_use_id) ?? (await effortFor($, cls, e.prompt))
+    effortSet.delete(e.tool_use_id)
+    const tierOf = (model?: string) => (model || effort ? ` (${[model, effort && `${effort} effort`].filter(Boolean).join(', ')})` : '')
+    const cur = await read($, campaign)
+    const go = (sections: string[], model?: string) => {
+      const fresh = freshSections(e.prompt, sections)
+      return next({ ...e, ...(model ? { model } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
+    }
+    const charm = () => {
       const lead = ENCHANTMENT_BRIEF[cls]
-      if (cur && lead !== undefined && (cur.enchantments ?? []).length > 0) {
-        extra.push(enchantmentBrief(cur, lead))
-        if (!again) await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
-      }
-      let model: 'sonnet' | 'opus' | undefined
-      let effort: 'medium' | 'high' | undefined
-      // The Cleric's tier follows the room it's mending, like the Fighter's; the
-      // Paladin and Rogue think harder on a hard quest. A model or effort the DM
-      // names for the dispatch wins.
-      if (cur && cls === 'cleric') {
-        const cr = cur.crawl ?? { started: [], finished: [], rested: [], handoffs: [] }
-        const open = [...cr.started].reverse().find(x => !cr.finished.includes(x.id))
-        const room = cur.rooms.find(r => r.id === open?.id)
-        const gear = fighterGear(room?.dc ?? cur.questDc)
-        model = (e.model as 'sonnet' | 'opus' | undefined) ?? gear.model
-        effort = (e.effort as 'medium' | 'high' | undefined) ?? gear.effort
-      }
-      if (cur && (cls === 'paladin' || cls === 'rogue') && cur.questDc >= 15 && !e.effort) effort = 'high'
-      const ci = cur?.circle ?? null
-      if (cur && cls === 'wizard') {
-        // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
-        // A re-issued seat keeps its seat and its model.
-        if (e.prompt.includes('## The Circle of Wizards: seat')) model = 'sonnet'
-        else if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
-          const seat = ci.seated + 1
-          await update($, campaign, x => (x && x.circle ? { ...x, circle: { ...x.circle, seated: seat } } : x))
-          extra.push(seatBrief(cur, seat, ci.size))
-          model = 'sonnet'
-          await log($, 'Wizard', 'turn', `takes seat ${seat} of ${ci.size} in the Circle`)
-        }
-        if (cur.codex) extra.push(codexBrief(cur.codex))
-        extra.push(loadoutBrief(cur, (await read($, progress)).skills))
-      }
-      if (cls === 'arcanum' && cur?.codex) {
-        extra.push(`## The codex so far\nThere is already a codex for this quest; add to it or correct it, and record the whole codex again.\n\n${codexBrief(cur.codex)}`)
-      }
-      if (cls === 'artificer' && !e.prompt.includes('## Your commission')) {
-        const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
-        const mine = commissionsNamed(e.prompt, open)
-        if (mine.length === 0) {
-          await log($, 'Artificer', 'turn', 'stayed at the workbench: no commission named')
-          return {
-            deny: open.length
-              ? `The Artificer crafts one commission at a time: name it in the brief (${open.map(x => `${x.id} ${x.skill}`).join(', ')}).`
-              : 'The Artificer crafts commissions, and none is open. Skill changes start at the Round Table: the party names the need and why, and the player approves it.',
-          }
-        }
-        const spent = mine.filter(x => x.rounds >= WORKSHOP.rounds)
-        if (spent.length > 0) {
-          await log($, 'Artificer', 'turn', `set down ${spent.map(x => x.id).join(', ')}: ${WORKSHOP.rounds} visits without a passing trial`)
-          return { deny: `${spent.map(x => x.id).join(', ')} had ${WORKSHOP.rounds} visits without a passing trial. Bring it back to the player: sharpen the need, skip the trial on their word, or withdraw it (forge, withdraw).` }
-        }
-        const ids = new Set(mine.map(x => x.id))
-        await update($, progress, p => ({ ...p, commissions: (p.commissions ?? []).map(x => (ids.has(x.id) ? { ...x, rounds: x.rounds + 1 } : x)) }))
-        extra.push(commissionBrief(mine.map(x => ({ ...x, rounds: x.rounds + 1 })), housePath()))
-      }
-      if (cls === 'archmage') {
-        if (!ci || ci.skipped || ci.plans.length < 2) {
-          await log($, 'Archmage', 'turn', 'was not disturbed: the Circle has fewer than two plans')
-          return {
-            deny: ci && !ci.skipped
-              ? `The Archmage rules on the Circle's plans, and ${ci.plans.length} of ${ci.size} are in. Wait for the Wizards to record theirs (circle, action "plan").`
-              : 'The Archmage rules on the Circle\'s plans, and no Circle is sitting. Convene one first (circle, action "convene").',
-          }
-        }
-        if (cur?.codex) extra.push(codexBrief(cur.codex))
-        extra.push(archmageBrief(ci))
-      }
-      if (cls === 'boss' && ci?.ruling) {
-        const t = trialBrief(ci)
-        if (t) extra.push(t)
-      }
-      const fresh = freshSections(e.prompt, extra)
-      if (fresh.length > 0 || (model && e.model !== model) || (effort && e.effort !== effort)) {
-        const tier = model || effort ? ` (${[model, effort && `${effort} effort`].filter(Boolean).join(', ')})` : ''
-        if (!again) await log($, titleCase(cls), 'turn', `enters${tier}: ${e.description}`)
-        return next({ ...e, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
+      if (!cur || lead === undefined || (cur.enchantments ?? []).length === 0) return ''
+      return enchantmentBrief(cur, lead)
+    }
+    const charmed = async () => {
+      if (cur && ENCHANTMENT_BRIEF[cls] !== undefined && (cur.enchantments ?? []).length > 0)
+        await log($, titleCase(cls), 'campaign', `carries ${cur.enchantments.length} enchantment${cur.enchantments.length === 1 ? '' : 's'} from the player`)
+    }
+    const common = async () => [questFilesBrief(), creedBrief(cls, await creedNow($)), await houseRulesBrief($, cls)]
+
+    // A Fighter in the crawl: its room, its handoff, its model by the room's DC.
+    if (cls === 'fighter' && crawling(cur)) {
+      const room = cur.rooms.find(r => r.id === roomNamed(e.prompt))
+      if (room) {
+        const cr = crawlOf(cur)
+        const n = cur.rooms.indexOf(room) + 1
+        const tries = cr.started.filter(x => x.id === room.id).length
+        const gear = fighterGear(room.dc)
+        const model = e.model ?? gear.model
+        const used = effort ?? gear.effort
+        await update($, campaign, c => (c ? { ...c, crawl: { ...crawlOf(c), started: [...crawlOf(c).started, { id: room.id, at: Date.now(), model, effort: used }], finished: crawlOf(c).finished.filter(x => x !== room.id) } } : c))
+        const notes = cr.handoffs.slice(-2).map(h => `After ${h.room}: ${h.text}`)
+        const brief = [
+          `Your room, and only this room: ${room.id} (${n} of ${cur.rooms.length}), "${room.name}", DC ${room.dc}, the Wizard's odds ${pct(room.odds)}.${tries > 0 ? ` Attempt ${tries + 1}: the last one needed a retreat.` : ''}`,
+          notes.length ? `The Bard's handoff from the last short rest:\n${notes.join('\n')}` : 'This is the first room: no handoff yet.',
+          `Clear this one room, commit, and stop. Begin your report with "Room: ${room.id}" and what you built, the commit, anything that surprised you, and what the next room should know. Don't start another room: a fresh Fighter takes the next one after the party rests.`,
+        ].join('\n\n')
+        await log($, 'Fighter', 'turn', `a fresh Fighter (${model}, ${used} effort) enters room ${n} of ${cur.rooms.length}: ${room.name}${tries > 0 ? ` (attempt ${tries + 1})` : ''}`)
+        await update($, progress, p => bump(p, 'fighter', { turns: 1 }))
+        await charmed()
+        return go([...(await common()), brief, charm()], model)
       }
     }
-    if (type === `${PLUGIN}:oracle`) {
+
+    await update($, progress, p => bump(p, sheetKeyOf(cls), { turns: 1 }))
+    if (cls === 'oracle') {
       const c = (await read($, campaign)) ?? blankCampaign()
-      if (c.oracleVisits <= 0) {
-        await log($, 'Oracle', 'turn', `turned away a visitor: no visits left this quest`)
-        return {
-          deny: `The Oracle has spoken ${ORACLE_VISITS} times this quest and will not speak again until the next one. Decide with the player, or let the dice decide.`,
-        }
-      }
       await update($, campaign, () => ({ ...c, oracleVisits: c.oracleVisits - 1 }))
       pendingQuestions.push(e.description)
       openPane($)
       await log($, 'Oracle', 'turn', `is visited (${c.oracleVisits - 1} left): ${e.description}`)
-      return next(e)
+      return go(await common())
     }
-    if (type === `${PLUGIN}:hermit`) {
+    if (cls === 'hermit') {
       openPane($)
       await log($, 'Hermit', 'turn', `is visited: ${e.description}`)
-      return next(e)
+      return go(await common())
     }
-    if (type.startsWith(`${PLUGIN}:`)) {
-      await log($, titleCase(classKey(type)), 'turn', `enters: ${e.description}`)
+
+    // What the plugin hands over on its own: the player's enchantments to those
+    // they bind, the party's loadout to the Wizard who rates the odds, the codex
+    // to those who plan from it.
+    const extra = [...(await common()), charm()]
+    let model: string | undefined
+    // The Cleric's tier follows the room it's mending, like the Fighter's. A
+    // model the DM names for the dispatch wins.
+    if (cur && cls === 'cleric') model = e.model ?? fighterGear(mendingDc(cur)).model
+    const ci = cur?.circle ?? null
+    if (cur && cls === 'wizard') {
+      // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
+      if (e.prompt.includes('## The Circle of Wizards: seat')) model = 'sonnet'
+      else if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
+        const seat = ci.seated + 1
+        await update($, campaign, x => (x && x.circle ? { ...x, circle: { ...x.circle, seated: seat } } : x))
+        extra.push(seatBrief(cur, seat, ci.size))
+        model = 'sonnet'
+        await log($, 'Wizard', 'turn', `takes seat ${seat} of ${ci.size} in the Circle`)
+      }
+      if (cur.codex) extra.push(codexBrief(cur.codex))
+      extra.push(loadoutBrief(cur, (await read($, progress)).skills))
     }
-    return next(e)
+    if (cls === 'arcanum' && cur?.codex) {
+      extra.push(`## The codex so far\nThere is already a codex for this quest; add to it or correct it, and record the whole codex again.\n\n${codexBrief(cur.codex)}`)
+    }
+    if (cls === 'artificer' && !e.prompt.includes('## Your commission')) {
+      const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
+      const mine = commissionsNamed(e.prompt, open)
+      const ids = new Set(mine.map(x => x.id))
+      await update($, progress, p => ({ ...p, commissions: (p.commissions ?? []).map(x => (ids.has(x.id) ? { ...x, rounds: x.rounds + 1 } : x)) }))
+      extra.push(commissionBrief(mine.map(x => ({ ...x, rounds: x.rounds + 1 })), housePath()))
+    }
+    if (cls === 'archmage' && ci) {
+      if (cur?.codex) extra.push(codexBrief(cur.codex))
+      extra.push(archmageBrief(ci))
+    }
+    if (cls === 'boss' && ci?.ruling) extra.push(trialBrief(ci) ?? '')
+    await charmed()
+    await log($, titleCase(cls), 'turn', `enters${tierOf(model)}: ${e.description}`)
+    return go(extra, model)
   }).catch(($, e, next) => next(e))
 
   // A class agent reporting back. A prophecy is kept word for word.
