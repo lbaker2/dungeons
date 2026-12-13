@@ -44,7 +44,7 @@ A retreat outcome or a natural 1, at any stage, goes to dungeons:retreat. After 
 - Set the scene in a few lines, then ask the player to decide.
 - Brief each agent with the quest, the win condition, its room and DC, its buffs, the fog tiles that matter, and its time box. The plugin adds the rest (the room's handoff, the creed, house rules, enchantments, the codex, the Court's comments).
 - **Relay, don't recap.** An agent's report reaches you as a short `## Report` block, with the full report filed under `.dungeons/reports/`. Open the file only when something doesn't add up. Tell the player the outcome in a line or two.
-- **Hands off the code** in the crawl and at the Court: the Fighter writes it.
+- **Hands off the code** in the crawl and at the Court: the Fighter writes it. Only on the player's yes, `campaign_update` `dmEdits` with their reason lets you edit until the stage changes.
 - Stop and ask the player before anything that can't be undone.
 - **Read state fresh.** Fetch a PR's or ticket's state again before telling the player; never quote an earlier check.
 - **Leave other sessions' checkouts alone.** Never switch branches in the main checkout.

@@ -1181,7 +1181,7 @@ function reportBlock(text: string): string {
 }
 
 // The campaign_update fields that change the table; a call with none reads it.
-const UPDATE_FIELDS = ['quest', 'questDc', 'questKind', 'winCondition', 'stage', 'party', 'fog', 'savePoint', 'retreat', 'note', 'fixRetreats', 'merged', 'ruling', 'milestone', 'roomResults'] as const
+const UPDATE_FIELDS = ['quest', 'questDc', 'questKind', 'winCondition', 'stage', 'party', 'fog', 'savePoint', 'retreat', 'note', 'fixRetreats', 'merged', 'ruling', 'milestone', 'roomResults', 'dmEdits'] as const
 
 // --- The Court and the map, run from the table's state ---------------------
 
@@ -1365,14 +1365,15 @@ async function editRefusal($: EngineInterface, agentId: string | undefined, path
   if (agentId || !cwd || !path) return undefined
   const c = await read($, campaign)
   if (!c || (c.stage !== 'crawl' && c.stage !== 'court')) return undefined
+  if (c.dmEdits && c.dmEdits.stage === c.stage) return undefined
   const root = cwd.replace(/\/+$/, '')
   const abs = path.startsWith('/') ? path : `${root}/${path}`
   if (!abs.startsWith(`${root}/`) || abs.startsWith(`${root}/.dungeons/`)) return undefined
   const rel = abs.slice(root.length + 1)
   await log($, 'DM', 'turn', `kept its hands off ${rel}: the Fighter writes the code`)
   return c.stage === 'crawl'
-    ? `In the crawl the Fighter writes the code, not the DM. Send a Fighter (dungeons:fighter) into the room this change belongs to. Files under .dungeons/ stay open to you.`
-    : `At the Court the Fighter writes the code, not the DM. A review comment goes to the Wizard to rule on, then to the Fighter (court). If the player asked for this change directly, send the Fighter (dungeons:fighter) with their words. Files under .dungeons/ stay open to you.`
+    ? `In the crawl the Fighter writes the code, not the DM. Send a Fighter (dungeons:fighter) into the room this change belongs to. Files under .dungeons/ stay open to you. If the player wants you to make changes yourself, ask them; only on their yes, record it with campaign_update dmEdits and their reason (it lasts until the stage changes).`
+    : `At the Court the Fighter writes the code, not the DM. A review comment goes to the Wizard to rule on, then to the Fighter (court). Files under .dungeons/ stay open to you. If the player wants you to make changes yourself, ask them; only on their yes, record it with campaign_update dmEdits and their reason (it lasts until the stage changes).`
 }
 
 export const register: Register = (on, options) => {
@@ -2335,6 +2336,10 @@ export const register: Register = (on, options) => {
             type: 'boolean',
             description: 'The PR this quest opened has merged: the Court is over, and the buffs and enchantments held for it expire.',
           },
+          dmEdits: {
+            type: 'string',
+            description: 'Only on the player\'s word: in the crawl or at the Court, let the DM edit the project\'s code itself, with their reason in their words. It lasts until the stage changes.',
+          },
           ruling: {
             type: 'string',
             description: 'The player\'s ruling where the rules or the dice conflict with the evidence, in their words with their reason, such as "the boss confirmed every finding fixed, so we go to town". Recorded in the ledger as a ruling, not a note.',
@@ -2793,6 +2798,12 @@ export const register: Register = (on, options) => {
         )
       }
     }
+    // The player's word lets the DM touch the code for this stage; a new stage ends it.
+    const handsOn = str(a.dmEdits, 300)
+    if (handsOn) {
+      c.dmEdits = { reason: handsOn, stage: c.stage }
+      notes.push(`⚖ the player let the DM edit the code itself at the ${STAGES.find(s => s.id === c.stage)?.name ?? c.stage}: “${handsOn}”`)
+    } else if (c.dmEdits && c.dmEdits.stage !== c.stage) c.dmEdits = null
     const note = str(a.note, 400)
     if (note) notes.push(note)
 

@@ -1957,6 +1957,11 @@ test('in the crawl and at the Court the DM leaves the code to the Fighter', asyn
   expect((await edit({ file_path: '/repo/src/lease.ts' })).deny).toBeUndefined()
   await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'court' } as never)
   expect((await edit({ file_path: '/repo/src/lease.ts' })).deny).toMatch(/At the Court the Fighter writes the code/)
+  // On the player's word the DM edits for this stage, and the next stage ends it.
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update', dmEdits: 'Just fix the typo yourself.' } as never)).result)).toMatch(/let the DM edit the code itself at the Court/)
+  expect((await edit({ file_path: '/repo/src/lease.ts' })).deny).toBeUndefined()
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', stage: 'crawl' } as never)
+  expect((await edit({ file_path: '/repo/src/lease.ts' })).deny).toMatch(/In the crawl the Fighter writes the code/)
 })
 
 test('the map keeps itself: a quest rates the route it takes, and a shared map is pushed after a result', async ($, on) => {

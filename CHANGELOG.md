@@ -10,6 +10,7 @@ Claude Code updates an installed plugin only when this version changes, so every
 
 **Fixed**
 - **Quitting and resuming keeps the campaign.** Which campaign and quest slot a session plays lived only in memory, so a session quit and resumed started over on `main`. It's now kept in the plugin's store by session, picked back up on resume, and let go after a month of quiet.
+- **You can let the DM touch the code.** The guard on the DM's own edits in the crawl and at the Court (0.11.0) also stopped work you asked the main session for directly. On your yes, the DM records your word with your reason (`campaign_update` `dmEdits`), and it can edit until the stage changes.
 - **The DM knows what's underway after a resume or a `/clear`.** The first message after carries a one-time note naming the campaign, the quest and the stage, so the DM reads the table before going on. It rides beside the message, not in the system prompt, so the prompt cache stays warm.
 
 ## 0.11.0 (2026-12-12)

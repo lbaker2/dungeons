@@ -60,6 +60,8 @@ export type Campaign = {
   court?: Court | null
   // A milestone waiting on the player's word that it's reached, by id.
   ask?: string
+  // The player let the DM edit the project's code itself, for this stage only.
+  dmEdits?: { reason: string; stage: Stage } | null
 }
 
 // The PR a quest opened: found when gh pr create ran, or named at the Court.
