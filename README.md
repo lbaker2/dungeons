@@ -152,6 +152,8 @@ A repository can run several campaigns at once, such as two Linear initiatives p
 
 Saves merge. Before writing, every save re-reads what's stored and applies only this session's changes on top: XP and other counters add, records merge by id, ledger lines append. Two sessions on the same repository, even on the same campaign, keep each other's progress instead of the last save winning. A worktree or subfolder counts as its repository.
 
+
+A session keeps the campaign and quest slot it plays in the plugin's store, by session, so quitting and resuming picks the same campaign back up instead of falling back to `main`. The first message after a resume or a `/clear` carries a short note telling the DM which campaign and quest are underway, so it reads the table before going on.
 ## The Arcanum and the Circle of Wizards
 
 One Wizard planning alone takes the first plausible road and misses the pitfall at its end. On a quest of DC 13 or more, or one you call risky, the party plans it three ways before any paths are scried:
@@ -273,6 +275,10 @@ A buff is any skill, granted by name for one dungeon and limited by the class's 
 - **Organization**: in a plugin from your organization's marketplace, shared across teams.
 
 A buff the party keeps needing every quest belongs in the party's creed (`creed`): it binds every quest with no slot, and outlasts plugin updates.
+
+## Short reports
+
+Every class agent except the Oracle, the Hermit, the Bard, the Herald, the Cartographer and the crystal ball ends its report with a `## Report` block of at most eight short lines. A long report is filed whole under `.dungeons/reports/`, and the DM gets only that block and where the rest is, so the main conversation re-reads a few lines on every turn instead of the whole report. The DM opens the file only when something doesn't add up. Paths, ids, commits and numbers stay exact, and so do the words that carry the logic (not, unless, only, because).
 
 ## Models and effort
 

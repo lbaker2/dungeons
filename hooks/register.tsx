@@ -777,6 +777,7 @@ async function persist($: EngineInterface): Promise<void> {
 
 async function persistNow($: EngineInterface): Promise<void> {
   await refreshOdds($)
+  await rememberSeat($)
   // Every save merges: another session in this repository may have saved the
   // party (or this campaign) since, and its XP, records and ledger lines stay.
   // A read that fails writes nothing, so a party never loses what it earned.
@@ -1112,6 +1113,73 @@ const mendingDc = (cur: Campaign) => {
   return cur.rooms.find(r => r.id === open?.id)?.dc ?? cur.questDc
 }
 
+// Which campaign and quest slot each session plays, kept in the store by session
+// id: a session quit and resumed starts a new process, which remembers nothing,
+// and would otherwise fall back to the main campaign.
+const SEAT_DAYS = 30
+const seatKey = (id: string) => `seat:${partyHome}:${id}`
+let seatSaved = ''
+async function rememberSeat($: EngineInterface): Promise<void> {
+  if (!me || !partyHome) return
+  const now = `${me}|${active}|${slot}`
+  if (seatSaved === now) return
+  try {
+    await $.store.set(seatKey(me), { campaign: active, slot, at: await $.clock.now() })
+    seatSaved = now
+  } catch {
+    // The next save tries again.
+  }
+}
+async function seatOf($: EngineInterface, id: string): Promise<{ campaign: string; slot: string } | null> {
+  try {
+    const s = (await $.store.get(seatKey(id))) as { campaign?: unknown; slot?: unknown } | null | undefined
+    if (!s || typeof s.campaign !== 'string' || !/^[a-z0-9-]+$/.test(s.campaign)) return null
+    return { campaign: s.campaign, slot: typeof s.slot === 'string' && /^[a-z0-9-]*$/.test(s.slot) ? s.slot : '' }
+  } catch {
+    return null
+  }
+}
+// Seats of sessions gone quiet for a month are let go.
+async function pruneSeats($: EngineInterface): Promise<void> {
+  try {
+    const cutoff = (await $.clock.now()) - SEAT_DAYS * 86_400_000
+    for (const key of await $.store.keys()) {
+      if (!key.startsWith(`seat:${partyHome}:`)) continue
+      const s = (await $.store.get(key)) as { at?: unknown } | null | undefined
+      if (!s || typeof s.at !== 'number' || s.at < cutoff) await $.store.delete(key)
+    }
+  } catch {
+    // Pruning is housekeeping.
+  }
+}
+
+// A conversation that starts in the middle of a quest (a resume, a /clear)
+// knows nothing of it: the first message after carries a note saying where
+// the table stands. Once, beside the message, so the system prompt never changes.
+let freshNote = ''
+function tableNote(c: Campaign | null): string {
+  if (!c || !c.quest || c.completed) return ''
+  return `Dungeons & Deployments: this session plays the campaign "${active}"${slot ? `, quest slot ${slot}` : ''}: "${c.quest}", at the ${STAGES.find(s => s.id === c.stage)?.name ?? c.stage} stage. The plugin kept the table, the party and the ledger. Read the table with campaign_update (no fields) and load dungeons:campaign before going on.`
+}
+
+// What an agent sends back, the DM re-reads on every turn after. Each agent ends
+// with a short "## Report" block; the plugin files the whole report and hands the
+// DM the block. Reports read out or approved word for word stay whole.
+const WHOLE_REPORTS = new Set(['oracle', 'hermit', 'bard', 'herald', 'cartographer', 'crystal-ball'])
+const REPORT_SHORT = 900
+const REPORT_MAX = 1500
+const REPORT_BRIEF = [
+  '## How to report',
+  'Your report goes back to the DM, who re-reads it on every turn after, so keep it short. End with a section headed exactly "## Report": at most 8 lines, each "Label: value": what you did, what you found, the commit or files, what is still open, what the next step needs.',
+  'Keep paths, ids, commits, numbers and error text exact, and keep the words that carry the logic (not, unless, only, because, before, after). Anything longer (evidence, logs, your reasoning) goes above that section: the plugin files the whole report where the DM can open it, and hands the DM only the Report.',
+].join('\n')
+function reportBlock(text: string): string {
+  const at = text.search(/^#{1,3}\s*Report\s*$/im)
+  if (at < 0) return ''
+  const block = text.slice(at).trim()
+  return block.length > REPORT_MAX ? `${block.slice(0, REPORT_MAX - 1)}…` : block
+}
+
 // The campaign_update fields that change the table; a call with none reads it.
 const UPDATE_FIELDS = ['quest', 'questDc', 'questKind', 'winCondition', 'stage', 'party', 'fog', 'savePoint', 'retreat', 'note', 'fixRetreats', 'merged', 'ruling', 'milestone', 'roomResults'] as const
 
@@ -1350,6 +1418,13 @@ export const register: Register = (on, options) => {
     try {
       const prior = me
       me = r.id
+      // A conversation resumed here plays the campaign it played; a cleared one
+      // keeps this session's.
+      const seat = await seatOf($, me)
+      if (seat) {
+        active = seat.campaign
+        slot = seat.slot
+      }
       base.clear()
       const [cRaw, rRaw, lRaw, pRaw, mRaw] = await Promise.all([
         $.store.get(tableKey('campaign')),
@@ -1378,6 +1453,8 @@ export const register: Register = (on, options) => {
       const underway = await underwayOf($)
       await update($, playing, () => ({ name: active, others: names.filter(n => n !== active), slot, session: me, underway }))
       loaded = true
+      await rememberSeat($)
+      freshNote = tableNote(quest)
       await log($, 'DM', 'campaign', 'picked the table back up from the store after the conversation was swapped')
     } catch {
       // Left unloaded: this conversation writes nothing over the party until a session start reads it.
@@ -1398,8 +1475,11 @@ export const register: Register = (on, options) => {
     } catch {
       me = ''
     }
-    const reload = !!was.session && was.session === me
-    slot = reload ? (was.slot ?? '') : ''
+    // A session resumed in a new process takes up the campaign and slot it played.
+    const seat = !was.session && me ? await seatOf($, me) : null
+    if (seat) active = seat.campaign
+    const reload = (!!was.session && was.session === me) || !!seat
+    slot = seat ? seat.slot : reload ? (was.slot ?? '') : ''
     try {
       const manifest = await $.fs.read(`${partyHome}/.claude-plugin/plugin.json`)
       gameRepo = typeof manifest === 'string' && /"name"\s*:\s*"dungeons"/.test(manifest)
@@ -1506,6 +1586,12 @@ export const register: Register = (on, options) => {
       }
     } catch {
       // The other quests are a convenience.
+    }
+    if (loaded) {
+      await rememberSeat($)
+      await pruneSeats($)
+      freshNote = tableNote(await read($, campaign))
+      if (seat && (active !== MAIN || slot)) await log($, 'DM', 'campaign', `took this session's campaign back up after a resume: ${active}${slot ? `, slot ${slot}` : ''}`)
     }
 
     await $.command.register({
@@ -2320,11 +2406,16 @@ export const register: Register = (on, options) => {
     }
     // While the quest's PR is open the plugin reads it, so nobody has to say a
     // review came in: what's new reaches the DM beside the player's message.
+    const notes: string[] = []
+    if (freshNote) {
+      notes.push(freshNote)
+      freshNote = ''
+    }
     if (!e.command) {
       const news = await checkPr($)
-      if (news) return next({ ...e, context: [...(e.context ?? []), news] })
+      if (news) notes.push(news)
     }
-    return next(e)
+    return notes.length ? next({ ...e, context: [...(e.context ?? []), ...notes] }) : next(e)
   }).catch(($, e, next) => next(e))
 
   // --- Commands -----------------------------------------------------------
@@ -4303,7 +4394,8 @@ export const register: Register = (on, options) => {
     const tierOf = (model?: string) => (model || effort ? ` (${[model, effort && `${effort} effort`].filter(Boolean).join(', ')})` : '')
     const cur = await read($, campaign)
     const go = (sections: string[], model?: string) => {
-      const fresh = freshSections(e.prompt, sections)
+      // How to report comes last, after everything the agent works from.
+      const fresh = freshSections(e.prompt, [...sections, WHOLE_REPORTS.has(cls) ? '' : REPORT_BRIEF])
       return next({ ...e, ...(model ? { model } : {}), ...(fresh.length ? { prompt: `${e.prompt}\n\n${fresh.join('\n\n')}` } : {}) })
     }
     const charm = () => {
@@ -4425,7 +4517,21 @@ export const register: Register = (on, options) => {
       }
       const first = cut(e.text.replace(/\s+/g, ' ').trim(), 220)
       const verb = e.status === 'completed' ? 'reports' : e.status === 'failed' ? 'falls' : 'is stopped'
-      await log($, titleCase(classKey(e.subagentType)), 'turn', `${verb}: ${first}${e.text.length > 220 ? '…' : ''}`)
+      const cls = classKey(e.subagentType)
+      await log($, titleCase(cls), 'turn', `${verb}: ${first}${e.text.length > 220 ? '…' : ''}`)
+      // A long report is filed whole; the DM gets its Report block and where to find the rest.
+      if (!WHOLE_REPORTS.has(cls) && !e.parentAgentId && e.text.length > REPORT_SHORT && cwd) {
+        const stamp = new Date(await $.clock.now()).toISOString().replace(/[:T]/g, '-').slice(0, 19)
+        const rel = `.dungeons/reports/${stamp}-${cls}.md`
+        try {
+          await $.fs.write(inProject(rel), e.text)
+          const block = reportBlock(e.text)
+          const shown = block || `${cut(e.text.trim(), 1200)}`
+          return next({ ...e, text: `${shown}\n\n(Full report: ${rel}. Open it only if something here doesn't add up.)` })
+        } catch {
+          // Unfiled, the report goes through whole.
+        }
+      }
     }
     return next(e)
   }).catch(($, e, next) => next(e))

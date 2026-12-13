@@ -1981,3 +1981,63 @@ test('the map keeps itself: a quest rates the route it takes, and a shared map i
   expect(sent.at(-1)).toMatchObject({ type: 'dungeons:cartographer' })
   expect(sent.at(-1)!.prompt).toMatch(/the artifact at https:\/\/claude\.ai\/artifact\/abc/)
 })
+
+test('a session quit and resumed takes up its own campaign again, and the first message says where the table stands', async ($, on) => {
+  on('session.id', () => ({ value: 'sess-R' }))
+  let context: readonly string[] = []
+  on('prompt.submit', (_, e) => {
+    context = e.context ?? []
+    return { text: e.text }
+  })
+  const store = sharedEngine(on, {
+    'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] },
+    'campaign:/repo': { quest: 'Main quest', stage: 'tavern' },
+    'campaign:/repo#billing': { quest: 'Refund flow', stage: 'crawl', questDc: 12 },
+    'seat:/repo:sess-R': { campaign: 'billing', slot: '', at: Date.UTC(2026, 11, 2, 19, 0) },
+    'seat:/repo:sess-old': { campaign: 'billing', slot: '', at: Date.UTC(2026, 9, 1) },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  expect(String((await $.tool.call({ tool: 'mcp__dungeons__campaign_update' } as never)).result)).toMatch(/Refund flow/)
+  // A session quiet for a month is let go.
+  expect(store.get('seat:/repo:sess-old')).toBeUndefined()
+  expect(store.get('seat:/repo:sess-R')).toMatchObject({ campaign: 'billing' })
+  await $.prompt.submit({ text: 'Where were we?' } as never)
+  expect(context.join('\n')).toMatch(/this session plays the campaign "billing": "Refund flow", at the Crawl stage/)
+  // Once: the next message carries no note.
+  await $.prompt.submit({ text: 'Go on.' } as never)
+  expect(context.join('\n')).not.toMatch(/this session plays the campaign/)
+})
+
+test('a long report is filed whole and the DM gets its Report block; reports read word for word stay whole', async ($, on) => {
+  const files = new Map<string, string>()
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  const delivered: string[] = []
+  on('agent.report', (_, e) => {
+    delivered.push(e.text)
+    return { text: e.text }
+  })
+  const sent = agents(on)
+  engine(on, { 'progress:/repo': { xp: 2400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] } })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Leases', stage: 'scout' } as never)
+  await dispatch($, { subagent_type: 'dungeons:rogue', description: 'Spike', prompt: 'Spike the lease claim.' })
+  expect(sent.at(-1)!.prompt).toMatch(/## How to report/)
+  await dispatch($, { subagent_type: 'dungeons:bard', description: 'Tale', prompt: 'Write the PR.' })
+  expect(sent.at(-1)!.prompt).not.toMatch(/## How to report/)
+
+  const evidence = 'Tried three claim orders against a local Postgres. '.repeat(40)
+  const report = (type: string, text: string) => $.agent.report({ agentId: 'a9', subagentType: type, provider: { kind: 'engine' }, status: 'completed', text } as never)
+  await report('dungeons:rogue', `${evidence}\n\n## Report\nDone: spiked lease claims with SKIP LOCKED.\nFound: f2 wrong, not only one worker per row.\nNext: room r2 must read the fence before writing.`)
+  expect(delivered.at(-1)).toMatch(/^## Report\nDone: spiked lease claims with SKIP LOCKED\./)
+  expect(delivered.at(-1)).toMatch(/\(Full report: \.dungeons\/reports\/2026-12-02-20-00-00-rogue\.md\./)
+  expect(delivered.at(-1)!.length).toBeLessThan(400)
+  expect(files.get('/repo/.dungeons/reports/2026-12-02-20-00-00-rogue.md')).toMatch(/Tried three claim orders/)
+  // A short report, and the Bard's drafts, pass through as written.
+  await report('dungeons:rogue', '## Report\nDone: nothing to spike.')
+  expect(delivered.at(-1)).toBe('## Report\nDone: nothing to spike.')
+  await report('dungeons:bard', `## The PR\n${evidence}`)
+  expect(delivered.at(-1)).toBe(`## The PR\n${evidence}`)
+})

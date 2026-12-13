@@ -51,4 +51,4 @@ The DM's brief may name buffs: skills granted for this dungeon only. Load each o
 
 ## Your report
 
-End with a short report for the DM. In the crawl, start it with `Room: <id>`. Say what you built, the commit, what you rolled and how it landed, any fog tile you confirmed or found wrong (by id), what surprised you, and what the next room should know. Keep it under 200 words. The Bard writes the short rest's handoff from it.
+End with a short report for the DM. In the crawl, start it with `Room: <id>`. Close it with the `## Report` block your brief describes: what you built, the commit, what you rolled and how it landed, any fog tile you confirmed or found wrong (by id), what surprised you, and what the next room should know. The DM reads only that block; the Bard writes the short rest's handoff from it.

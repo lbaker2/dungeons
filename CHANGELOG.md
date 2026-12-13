@@ -2,6 +2,16 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.12.0 (2026-12-13)
+
+**New**
+- **Short reports.** Class agents end their report with a `## Report` block of at most eight lines. A long report is filed whole under `.dungeons/reports/`, and the DM gets only the block and where the rest is, so the main conversation stops re-reading long reports on every turn. The Oracle, the Hermit, the Bard, the Herald, the Cartographer and the crystal ball still report whole, since their words are read out or approved as written.
+- **Leaner skills.** The campaign, scout and circle skills, which the DM loads every quest, are about half their size, with no rule dropped: what they repeated lives in the tool descriptions, the agents and the briefs the plugin writes.
+
+**Fixed**
+- **Quitting and resuming keeps the campaign.** Which campaign and quest slot a session plays lived only in memory, so a session quit and resumed started over on `main`. It's now kept in the plugin's store by session, picked back up on resume, and let go after a month of quiet.
+- **The DM knows what's underway after a resume or a `/clear`.** The first message after carries a one-time note naming the campaign, the quest and the stage, so the DM reads the table before going on. It rides beside the message, not in the system prompt, so the prompt cache stays warm.
+
 ## 0.11.0 (2026-12-12)
 
 **New**
