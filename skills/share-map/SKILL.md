@@ -32,6 +32,6 @@ Tell the player, in two lines, what the page will show: Linear project and miles
 
 When the campaign's `share.json` exists, push the latest `map.json`: `ArtifactData` `get` of `campaign`/`state` at that `url` for its `version`, then `set` with `file_path` set to `map.json` and `if_version` set to that version. Every open copy of the map redraws within moments, keeping each viewer's own camera. Don't republish the page for an update; only the data changes.
 
-Push an update after a milestone is reached, after a quest result, and whenever the player asks. Not after every roll: the people watching want progress, not noise.
+The plugin pushes updates itself: after a quest result, a milestone or a redraw, it sends the Cartographer to push `map.json`, so you don't. Push by hand only when the player asks. Not after every roll: the people watching want progress, not noise.
 
 If the page itself needs a new version (the plugin was updated and `map-share.html` changed), republish it to the same `url` without passing `capabilities`, so the declared rules carry over.

@@ -37,6 +37,10 @@ You clear **one room**: the one your brief names, in the quest's worktree if you
 4. Commit when the room is clear. The commit is the party's save point, and the ledger picks it up on its own. Write the message in the project's plain words, the way its other commits read: what changed and why. No room ids, class names or game terms.
 5. Report and stop. Don't start another room, even one that looks quick.
 
+## The Court
+
+When people review the PR, your brief holds only the comments the Wizard ruled fix. Fix those and nothing else: one commit per comment, its message in the project's plain words, and record each with `court` (`fixed`, the comment ids and the commit). Don't write replies and don't post anything: the Bard drafts them and the player approves them.
+
 ## Dice and the ledger
 
 You roll before you commit to anything risky, never after. Use `roll_check` (the `mcp__dungeons__roll_check` tool) with an honest DC and the evidence as modifiers, then follow the outcome it returns. The dungeons:dice skill has the tables; load it with the Skill tool if it isn't already in your context. Everything you roll is shown to the player on the dungeon table and written to the ledger automatically, so don't keep a ledger yourself.

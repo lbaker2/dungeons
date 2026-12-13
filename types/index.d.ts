@@ -55,7 +55,30 @@ export type Campaign = {
   // The session playing this quest, and when it last saved: another session
   // leaves a quest alone while its holder has saved recently.
   holder?: { session: string; seen: number } | null
+  // The PR this quest opened, and the Court held on its review comments.
+  pr?: QuestPr | null
+  court?: Court | null
+  // A milestone waiting on the player's word that it's reached, by id.
+  ask?: string
 }
+
+// The PR a quest opened: found when gh pr create ran, or named at the Court.
+export type QuestPr = { number: number; repo: string; url: string; state: 'open' | 'merged' | 'closed' }
+
+// A review comment at the Court, by its short id (c1, c2...). source: inline, on a
+// line of the diff and answered in its thread; review, a review's own words;
+// conversation, the PR's discussion. gh: GitHub's id for it.
+export type CourtComment = { id: string; source: 'inline' | 'review' | 'conversation'; gh: string; who: string; where: string; body: string; url: string }
+
+// The Wizard rules on each comment: fix it, answer it (no code), push back with
+// the reason, or put it to the player. decision: the player's call, which wins.
+export type Verdict = 'fix' | 'answer' | 'pushback' | 'player'
+export type Decision = 'fix' | 'answer' | 'pushback' | 'drop'
+export type CourtRuling = { id: string; verdict: Verdict; why: string; cite: string; decision?: Decision; words?: string }
+
+// checked: when the plugin last read the PR. fixed: the commit that answered each
+// comment ruled fix. answered: comments whose reply is posted.
+export type Court = { comments: CourtComment[]; rulings: CourtRuling[]; fixed: { id: string; commit: string }[]; answered: string[]; checked: number }
 
 // A quest in this campaign other than the one this session plays.
 export type Underway = { slot: string; quest: string; stage: string; milestone: string; dc: number; live: boolean }

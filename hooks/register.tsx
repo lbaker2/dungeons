@@ -4,6 +4,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import type {
   Arc,
   Campaign,
+  Court,
+  CourtRuling,
+  Decision,
+  Verdict,
   CampaignMap,
   Circle,
   Underway,
@@ -45,6 +49,7 @@ import { HERALD_LIMITS, composeLetter, firstName, letterProblem } from './herald
 import { merge3 } from './merge'
 import { droppedEntries, linesAdded, linesLost, partyBroken, partyLoss } from './guard'
 import { fighterGear } from './gear'
+import { DECISIONS, VERDICTS, addComments, bardCourtBrief, blankCourt, courtLines, courtNext, fighterCourtBrief, finalOf, prOf, readPr, toFix, unruled, wizardCourtBrief } from './court'
 import { HOUSE_FILE, houseBrief, houseNote, houseSections, rulesFor } from './house'
 import { WORKSHOP, commissionBrief, commissionsFrom, commissionsNamed } from './artificer'
 import { CREED, binds, creedBrief, creedFor, creedOf, creedOption, whoLine } from './creed'
@@ -1040,6 +1045,18 @@ async function refusal($: EngineInterface, cls: string, prompt: string): Promise
       }
     }
   }
+  // At the Court the Wizard rules on every comment before the Fighter fixes any.
+  if (cls === 'fighter' && cur && cur.stage === 'court' && cur.court && cur.court.comments.length > 0) {
+    const open = unruled(cur.court)
+    if (open.length > 0) {
+      await log($, 'Fighter', 'turn', `waited at the Court: the Wizard hasn't ruled on ${open.map(x => x.id).join(', ')}`)
+      return `The Wizard rules first. Send the Wizard (dungeons:wizard) to rule on ${open.map(x => x.id).join(', ')}: fix, answer, push back, or the player's call. The comments are in its brief.`
+    }
+    if (toFix(cur.court).length === 0) {
+      await log($, 'Fighter', 'turn', 'waited at the Court: nothing is ruled fix')
+      return `Nothing at the Court is ruled fix and still unfixed. ${courtNext(cur.court)}`
+    }
+  }
   if (cls === 'artificer' && !prompt.includes('## Your commission')) {
     const open = ((await read($, progress)).commissions ?? []).filter(x => x.status === 'open')
     const mine = commissionsNamed(prompt, open)
@@ -1093,6 +1110,201 @@ const mendingDc = (cur: Campaign) => {
   const cr = crawlOf(cur)
   const open = [...cr.started].reverse().find(x => !cr.finished.includes(x.id))
   return cur.rooms.find(r => r.id === open?.id)?.dc ?? cur.questDc
+}
+
+// The campaign_update fields that change the table; a call with none reads it.
+const UPDATE_FIELDS = ['quest', 'questDc', 'questKind', 'winCondition', 'stage', 'party', 'fog', 'savePoint', 'retreat', 'note', 'fixRetreats', 'merged', 'ruling', 'milestone', 'roomResults'] as const
+
+// --- The Court and the map, run from the table's state ---------------------
+
+// The Court musters again: the won quest's buffs and enchantments come back from
+// the armory for the fix rounds, unless the party has been mustered since.
+function courtRemuster(c: Campaign): string[] {
+  const held = c.armory
+  if (!held) return []
+  const notes: string[] = []
+  if (held.party.some(m => m.buffs.length)) {
+    c.party = held.party.map(m => ({ ...m, buffs: [...m.buffs] }))
+    notes.push(`re-mustered for the Court: ${held.party.filter(m => m.buffs.length).map(m => `${m.cls} (${m.buffs.join(', ')})`).join(', ')}`)
+  }
+  if (held.enchantments.length) {
+    c.enchantments = held.enchantments.map(x => ({ ...x, rooms: [] }))
+    notes.push(`the blade carries its enchantments again at the Court: ${held.enchantments.map(x => x.text).join('; ')}`)
+  }
+  return notes
+}
+
+const milestoneOf = (map: CampaignMap | null, id: string) => map?.arcs.flatMap(a => a.milestones).find(m => m.id === id)
+
+// The words the DM puts to the player when a quest's PR merges at a milestone.
+function askLine(map: CampaignMap | null, id: string): string {
+  const ms = milestoneOf(map, id)
+  return ms ? `Ask the player, in these words: "Is ${ms.name} reached? Its check: ${(ms.check || '(none written)').replace(/[.\s]+$/, '')}." Call milestone_reached only on their yes.` : ''
+}
+
+// The PR merged: the Court rises, its loadout expires, and a won quest's
+// milestone waits on the player's word.
+function mergeNow(c: Campaign, map: CampaignMap | null): string[] {
+  const notes: string[] = []
+  if (c.armory || c.stage === 'court') {
+    c.armory = null
+    c.party = c.party.map(m => ({ ...m, buffs: [] }))
+    c.enchantments = []
+    notes.push('saw the PR merge: the Court rises, and the buffs and enchantments expire')
+  }
+  if (c.pr) c.pr = { ...c.pr, state: 'merged' }
+  const ms = c.completed && c.milestone && c.milestone !== 'side' ? milestoneOf(map, c.milestone) : undefined
+  if (ms && ms.status !== 'reached' && c.ask !== ms.id) {
+    c.ask = ms.id
+    notes.push(`waits on the player's word: is **${ms.name}** reached?`)
+  }
+  return notes
+}
+
+// The repository the session works in, as owner/name, for a PR named by number.
+async function repoSlug($: EngineInterface): Promise<string> {
+  try {
+    const r = await $.process.run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { ...(cwd ? { cwd } : {}), timeoutMs: 8000 })
+    return r.exitCode === 0 ? r.stdout.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+// The plugin reads the quest's PR itself, so nobody has to say a review came in:
+// new comments open the Court, and a merge closes it. At most every 90 seconds
+// unless asked. Returns what the DM needs to hear, or ''.
+let prChecked = 0
+const PR_EVERY = 90_000
+async function checkPr($: EngineInterface, force = false): Promise<string> {
+  const c = await read($, campaign)
+  const pr = c?.pr
+  if (!c || !pr || pr.state !== 'open') return ''
+  const now = await $.clock.now()
+  if (!force && now - prChecked < PR_EVERY) return ''
+  prChecked = now
+  let view: unknown
+  let inline: unknown = []
+  try {
+    const at = cwd ? { cwd } : {}
+    const [v, l] = await Promise.all([
+      $.process.run(['gh', 'pr', 'view', String(pr.number), '--repo', pr.repo, '--json', 'state,author,url,comments,reviews'], { ...at, timeoutMs: 8000 }),
+      $.process.run(['gh', 'api', `repos/${pr.repo}/pulls/${pr.number}/comments?per_page=100`], { ...at, timeoutMs: 8000 }),
+    ])
+    if (v.exitCode !== 0) return ''
+    view = JSON.parse(v.stdout)
+    if (l.exitCode === 0) inline = JSON.parse(l.stdout)
+  } catch {
+    return ''
+  }
+  const { state, found } = readPr(view, inline)
+  const cur = (await read($, campaign)) ?? c
+  if (cur.pr?.number !== pr.number) return ''
+  const { court, added } = addComments(cur.court ?? blankCourt(), found)
+  const next: Campaign = { ...cur, party: [...cur.party], court: { ...court, checked: now }, pr: { ...pr, state } }
+  const notes: string[] = []
+  const say: string[] = []
+  const map = await read($, campaignMap)
+  if (added.length && state === 'open') {
+    if (next.completed && next.stage !== 'court') {
+      next.stage = 'court'
+      notes.push('moved the party to **Court**', ...courtRemuster(next))
+    }
+    const who = [...new Set(added.map(x => x.who))].join(', ')
+    notes.push(`saw ${added.length} new review comment${added.length === 1 ? '' : 's'} on PR #${pr.number}, from ${who}`)
+    say.push(`${added.length} new review comment${added.length === 1 ? '' : 's'} on PR #${pr.number}, from ${who}. The Court is in session (dungeons:court). ${courtNext(next.court ?? blankCourt())}`)
+  }
+  if (state === 'merged') {
+    notes.push(...mergeNow(next, map))
+    say.push(`PR #${pr.number} merged. The Court rises.${next.ask ? ` ${askLine(map, next.ask)}` : ''}`)
+  } else if (state === 'closed') {
+    notes.push(`saw PR #${pr.number} closed without merging`)
+    say.push(`PR #${pr.number} was closed without merging. Ask the player what they want to do with the quest.`)
+  }
+  await update($, campaign, () => next)
+  if (notes.length) openPane($)
+  for (const n of notes) await log($, 'Court', 'campaign', n)
+  return say.join('\n')
+}
+
+// Agents the plugin sends on its own, in the background: the DM doesn't manage them.
+async function sendAgent($: EngineInterface, subagentType: string, description: string, prompt: string): Promise<string> {
+  try {
+    const r = await $.agent.spawn({ prompt, description, subagentType })
+    return 'deny' in r && typeof r.deny === 'string' ? r.deny : ''
+  } catch (err) {
+    return err instanceof Error ? err.message : 'the agent could not start'
+  }
+}
+
+function mapListing(map: CampaignMap): string {
+  const lines = [`Campaign: ${map.campaign}${map.outcome ? ` · outcome: ${map.outcome}` : ''}${map.boss ? ` · big boss: ${map.boss.name}${map.boss.lore ? ` (${map.boss.lore})` : ''}` : ''}`]
+  for (const a of map.arcs) {
+    lines.push(`${a.id} [${a.status}] ${a.name}${a.lore ? ` (${a.lore})` : ''}${a.linear ? ` · Linear: ${a.linear}` : ''}${a.villain ? ` · villain: ${a.villain}${a.villainLore ? ` (${a.villainLore})` : ''}` : ''}`)
+    for (const m of a.milestones) lines.push(`  ${m.id} ${m.name}${m.lore ? ` (${m.lore})` : ''}${m.status === 'reached' ? ' [reached]' : ''}${m.check ? ` · check: ${m.check}` : ''}${m.linear ? ` · Linear: ${m.linear}` : ''}`)
+  }
+  return lines.join('\n')
+}
+
+// The arc's last milestone fell: the Cartographer draws the next arc.
+async function redrawMap($: EngineInterface, map: CampaignMap, arc: Arc): Promise<string> {
+  if (!map.source) return `That was the last milestone of ${arc.name}. The map has no Linear initiative to redraw from: go back to the war table (dungeons:war-table).`
+  const prompt = [
+    `The arc "${arc.name}" is complete. Redraw the campaign map for what comes next, from the Linear initiative ${map.source}.`,
+    'Read only as deep as the war table allows (the skill dungeons:war-table has the limits): the arc that becomes current in full, the one after it as milestones, names for everything beyond.',
+    'Then record the whole map yourself with map_update:',
+    `- keep every arc and milestone id already on the map, and mark ${arc.id} done;`,
+    '- the next arc becomes current, and the one after it comes out of the fog in foresight;',
+    '- name what is new in the campaign\'s world (lore, villainLore), in keeping with the names already there;',
+    '- leave every route unrated: a route is rated when a quest heads to its milestone.',
+    'Report back in two lines: the arc now current, and its milestones.',
+    '',
+    'The map now:',
+    mapListing(map),
+  ].join('\n')
+  const no = await sendAgent($, `${PLUGIN}:cartographer`, `Redraw the map after ${arc.name}`, prompt)
+  if (no) return `That was the last milestone of ${arc.name}. The Cartographer couldn't be sent to redraw the map (${no}): go back to the war table (dungeons:war-table).`
+  return `That was the last milestone of ${arc.name}. The Cartographer has gone to Linear to draw the next arc, in the background; the map redraws when it's back.`
+}
+
+// A shared map gets the campaign's latest state, pushed by the Cartographer.
+async function pushShare($: EngineInterface): Promise<void> {
+  let url = ''
+  try {
+    const raw = await $.fs.read(inProject(fileOf('share.json')))
+    const parsed = typeof raw === 'string' ? (JSON.parse(raw) as { url?: unknown }) : {}
+    url = typeof parsed.url === 'string' && parsed.url.startsWith('https://claude.ai/') ? parsed.url : ''
+  } catch {
+    return
+  }
+  if (!url) return
+  await writeMapFile($)
+  await sendAgent(
+    $,
+    `${PLUGIN}:cartographer`,
+    'Push the shared map',
+    [
+      `Push the campaign's latest state to the shared map, the artifact at ${url}.`,
+      `Use ArtifactData (load it with ToolSearch if it's deferred): get collection "campaign", doc_id "state" at that url for its version, then set it with file_path ${inProject(fileOf('map.json'))} and if_version set to that version. Don't republish the page.`,
+      'If this session has no ArtifactData tool, say so in one line and stop. Report in one line.',
+    ].join('\n'),
+  )
+}
+
+// In the crawl and at the Court, the Fighter writes the code: the DM's own edits
+// to the project are refused. Files under .dungeons/ stay open to it.
+async function editRefusal($: EngineInterface, agentId: string | undefined, path: string): Promise<string | undefined> {
+  if (agentId || !cwd || !path) return undefined
+  const c = await read($, campaign)
+  if (!c || (c.stage !== 'crawl' && c.stage !== 'court')) return undefined
+  const root = cwd.replace(/\/+$/, '')
+  const abs = path.startsWith('/') ? path : `${root}/${path}`
+  if (!abs.startsWith(`${root}/`) || abs.startsWith(`${root}/.dungeons/`)) return undefined
+  const rel = abs.slice(root.length + 1)
+  await log($, 'DM', 'turn', `kept its hands off ${rel}: the Fighter writes the code`)
+  return c.stage === 'crawl'
+    ? `In the crawl the Fighter writes the code, not the DM. Send a Fighter (dungeons:fighter) into the room this change belongs to. Files under .dungeons/ stay open to you.`
+    : `At the Court the Fighter writes the code, not the DM. A review comment goes to the Wizard to rule on, then to the Fighter (court). If the player asked for this change directly, send the Fighter (dungeons:fighter) with their words. Files under .dungeons/ stay open to you.`
 }
 
 export const register: Register = (on, options) => {
@@ -1817,6 +2029,54 @@ export const register: Register = (on, options) => {
     })
 
     await $.tool.register({
+      name: 'court',
+      title: 'Court',
+      isDeferred: false,
+      description:
+        'The Court: people review the PR the quest opened. The plugin reads the PR itself (it is picked up when gh pr create runs) and opens the Court when comments arrive; it sees the merge too. ' +
+        'Each class keeps to its part. The Wizard rules on every comment (rulings): fix, answer (a reply, no code), pushback (the comment is wrong for this code: why, and cite what shows it), or player (it changes scope, or the call is the player\'s). ' +
+        'The player\'s call on any comment (decide) wins over the ruling. The Fighter fixes only what is ruled fix, one commit per comment, and records each (fixed). The Bard drafts every reply; the player approves each before it is posted, and replies posted in a line comment\'s thread are noticed on their own (answered for others). ' +
+        'Call with no fields to read the PR now and see the Court and what comes next. Name the PR with pr if the plugin missed it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pr: { type: 'string', description: 'The quest\'s PR: its URL, or its number in this repository.' },
+          rulings: {
+            type: 'array',
+            description: 'The Wizard: a ruling on each comment, by its id (c1...).',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                verdict: { type: 'string', enum: ['fix', 'answer', 'pushback', 'player'] },
+                why: { type: 'string', description: 'Why, in a line.' },
+                cite: { type: 'string', description: 'What shows it: a path and line, the spec, a test. Needed for pushback.' },
+              },
+              required: ['id', 'verdict', 'why'],
+            },
+          },
+          decide: {
+            type: 'object',
+            description: 'The player\'s call on a comment, in their words. It wins over the Wizard\'s ruling.',
+            properties: {
+              id: { type: 'string' },
+              decision: { type: 'string', enum: ['fix', 'answer', 'pushback', 'drop'] },
+              words: { type: 'string', description: 'The player\'s words.' },
+            },
+            required: ['id', 'decision'],
+          },
+          fixed: {
+            type: 'object',
+            description: 'The Fighter: the commit that fixed these comments.',
+            properties: { ids: { type: 'array', items: { type: 'string' } }, commit: { type: 'string' } },
+            required: ['ids', 'commit'],
+          },
+          answered: { type: 'array', items: { type: 'string' }, description: 'Comments whose reply the player approved and that were posted.' },
+        },
+      },
+    })
+
+    await $.tool.register({
       name: 'herald',
       title: 'Herald',
       isDeferred: false,
@@ -1887,7 +2147,7 @@ export const register: Register = (on, options) => {
       isDeferred: false,
       description:
         'Draw or redraw the campaign map at the war table, from the Linear initiative: the campaign and its outcome, its arcs (Linear projects) with their villains, and each arc\'s milestones (Linear project milestones) with a check and the routes to reach them. ' +
-        'Pass the whole map; it replaces the last one, but milestones already reached stay reached. Planning depth is enforced: one current arc, planned in full with routes rated by DC and modifiers; one next arc in foresight, with milestones and routes sketched but not rated; every arc beyond it is fog, a name and a rumored villain only.',
+        'Pass the whole map; it replaces the last one, but milestones already reached stay reached. Planning depth is enforced: one current arc, with its milestones in full; one next arc in foresight, with milestones sketched; every arc beyond it is fog, a name and a rumored villain only. Leave routes unrated: a route is rated when a quest heads to its milestone (campaign_update milestone, with the quest\'s DC). The Cartographer (dungeons:cartographer) records the map; the DM doesn\'t.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2055,8 +2315,14 @@ export const register: Register = (on, options) => {
   // --- Rounds: each prompt from the player starts one ---------------------
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin.kind === 'composer' && (await read($, campaign)) !== null) {
+    if (e.origin?.kind === 'composer' && (await read($, campaign)) !== null) {
       await update($, round, n => n + 1)
+    }
+    // While the quest's PR is open the plugin reads it, so nobody has to say a
+    // review came in: what's new reaches the DM beside the player's message.
+    if (!e.command) {
+      const news = await checkPr($)
+      if (news) return next({ ...e, context: [...(e.context ?? []), news] })
     }
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -2267,6 +2533,8 @@ export const register: Register = (on, options) => {
       // The last quest's Court is over: its buffs go back to the armory's shelves.
       if (before.stage === 'court') c.party = c.party.map(m => ({ ...m, buffs: [] }))
       c.armory = null
+      c.pr = null
+      c.court = null
       c.questKind = 'build'
       c.stage = 'tavern'
       notes.push(`took the quest **${quest}**`)
@@ -2303,11 +2571,11 @@ export const register: Register = (on, options) => {
       }
     }
     // The PR merged: the Court is over, and the armory's loadout expires.
-    if (a.merged === true && (c.armory || c.stage === 'court')) {
-      c.armory = null
-      c.party = c.party.map(m => ({ ...m, buffs: [] }))
-      c.enchantments = []
-      notes.push('saw the PR merge: the Court rises, and the buffs and enchantments expire')
+    let asking = ''
+    if (a.merged === true) {
+      const map = await read($, campaignMap)
+      notes.push(...mergeNow(c, map))
+      if (c.ask && c.ask !== before.ask) asking = askLine(map, c.ask)
     }
     const ruling = str(a.ruling, 300)
     if (ruling) notes.push(`⚖ the player ruled: ${ruling}`)
@@ -2324,17 +2592,7 @@ export const register: Register = (on, options) => {
       if (stage.id === 'boss') c.bossRolled = false
       // The Court musters again: the won quest's buffs and enchantments come back
       // for the fix rounds, unless the party has been mustered since.
-      if (stage.id === 'court' && c.armory && !Array.isArray(a.party)) {
-        const held = c.armory
-        if (held.party.some(m => m.buffs.length)) {
-          c.party = held.party.map(m => ({ ...m, buffs: [...m.buffs] }))
-          notes.push(`re-mustered for the Court: ${held.party.filter(m => m.buffs.length).map(m => `${m.cls} (${m.buffs.join(', ')})`).join(', ')}`)
-        }
-        if (held.enchantments.length) {
-          c.enchantments = held.enchantments.map(x => ({ ...x, rooms: [] }))
-          notes.push(`the blade carries its enchantments again at the Court: ${held.enchantments.map(x => x.text).join('; ')}`)
-        }
-      }
+      if (stage.id === 'court' && c.armory && !Array.isArray(a.party)) notes.push(...courtRemuster(c))
       if (stage.id === 'crawl' && !(c.readiness?.ready ?? false)) {
         warnings.push('The party is in the crawl without a passed ready check. The Fighter can\'t be dispatched until the Wizard records the rooms (plan_rooms) and the Fighter passes the ready check, or the player waves it through.')
       }
@@ -2423,6 +2681,27 @@ export const register: Register = (on, options) => {
         warnings.push(`There's no milestone ${msArg} on the campaign map. Pass a milestone id from the map, or "side".`)
       }
     }
+    // A quest heading to a milestone is the route there, rated by its DC: routes
+    // on the map stay unscouted until a quest takes one.
+    if ((msArg || typeof a.questDc === 'number' || quest) && c.quest && c.questDc && c.milestone && c.milestone !== 'side') {
+      const map = await read($, campaignMap)
+      if (milestoneOf(map, c.milestone)) {
+        const route: Route = { name: cut(c.quest, 80), note: 'the quest underway', chosen: true, dc: c.questDc, mod: 0, modifiers: [], edge: 'none', odds: oddsOf(c.questDc, 0, 'none') }
+        await update($, campaignMap, m =>
+          m
+            ? {
+                ...m,
+                arcs: m.arcs.map(x => ({
+                  ...x,
+                  milestones: x.milestones.map(y =>
+                    y.id === c.milestone ? { ...y, routes: [route, ...y.routes.filter(r => r.name !== route.name).map(r => ({ ...r, chosen: false }))].slice(0, 4) } : y,
+                  ),
+                })),
+              }
+            : m,
+        )
+      }
+    }
     const note = str(a.note, 400)
     if (note) notes.push(note)
 
@@ -2470,6 +2749,17 @@ export const register: Register = (on, options) => {
     for (const n of notes) await log($, actor, 'campaign', n)
     if (notes.length === 0) await persist($)
 
+    // A write answers with what changed; the whole table comes back on a read.
+    const wrote = UPDATE_FIELDS.some(k => a[k] !== undefined)
+    if (wrote) {
+      const short = [
+        notes.length ? `Recorded: ${notes.join('; ')}.` : 'Nothing changed.',
+        `Quest: ${c.quest || '(none yet)'} · Stage: ${STAGES.find(s => s.id === c.stage)?.name}${c.questDc ? ` · DC ${c.questDc}` : ''}${c.milestone ? ` · ${c.milestone === 'side' ? 'side quest' : `milestone ${c.milestone}`}` : ''}`,
+        ...(asking ? [asking] : []),
+        ...warnings.map(w => `Warning: ${w}`),
+      ]
+      return { result: short.join('\n') }
+    }
     const hidden = c.fog.filter(t => t.status === 'hidden').length
     const text = [
       `Quest: ${c.quest || '(none yet)'} · Stage: ${STAGES.find(s => s.id === c.stage)?.name}`,
@@ -2553,6 +2843,12 @@ export const register: Register = (on, options) => {
           }
         : cur,
     )
+    // Won and merged: the milestone waits on the player's word. Won with the PR
+    // still open: the plugin asks when it sees the merge.
+    const map = await read($, campaignMap)
+    const ms = won && c.milestone && c.milestone !== 'side' ? milestoneOf(map, c.milestone) : undefined
+    const waiting = !!ms && ms.status !== 'reached' && merged
+    if (waiting && ms) await update($, campaign, cur => (cur ? { ...cur, ask: ms.id } : cur))
     if (!won) await update($, paths, () => [])
     openPane($)
 
@@ -2577,14 +2873,19 @@ export const register: Register = (on, options) => {
       ...(rankedUp.length ? [`Tempered by the forge: ${rankedUp.join(', ')}.`] : []),
       ...(newlyFlagged.length ? [`Flagged for rework (failing more than winning): ${newlyFlagged.join(', ')}.`] : []),
       won
-        ? c.milestone && c.milestone !== 'side'
-          ? `Buffs have expired. The quest is complete. Check whether milestone ${c.milestone} is now reached; if its check holds and the player agrees, call milestone_reached.`
-          : 'Buffs have expired. The quest is complete. It was a side quest: it moved no milestone.'
+        ? !ms
+          ? 'Buffs have expired. The quest is complete. It was a side quest: it moved no milestone.'
+          : ms.status === 'reached'
+            ? `Buffs have expired. The quest is complete. ${ms.name} was already reached.`
+            : waiting
+              ? `Buffs have expired. The quest is complete. ${askLine(map, ms.id)}`
+              : `Buffs have expired. The quest is complete. ${ms.name} waits for the merge: when the plugin sees the PR merge, it asks the player whether the milestone is reached.${c.pr ? '' : ' No PR is known for this quest yet: it is picked up when gh pr create runs, or name it with court pr.'}`
         : retro.length >= RETRO_MIN
           ? `The party is back at the crossroads. Re-equip with a different loadout than [${loadout.join(', ') || 'no buffs'}], re-scout and try again, or split the quest.`
           : `No XP without a retro of at least ${RETRO_MIN} characters. Write what was learned and what to equip differently, then the party goes back to the crossroads.`,
       'Next: hold the Round Table (dungeons:round-table).',
     ]
+    if (won) await pushShare($)
     return { result: lines.join('\n') }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
@@ -3449,6 +3750,99 @@ export const register: Register = (on, options) => {
 
   // --- The Herald: questions for people, when the answer is in someone's head --
 
+  on('tool.run', { tool: 'mcp__dungeons__court' }, async ($, e) => {
+    const a = e as unknown as Record<string, unknown>
+    const c0 = await read($, campaign)
+    if (!c0 || !c0.quest) return { result: 'There is no quest on the table. The Court sits on the PR a quest opened.' }
+    const c: Campaign = { ...c0 }
+    const warnings: string[] = []
+    const said: { actor: string; text: string }[] = []
+    const prArg = str(a.pr, 300)
+    if (prArg) {
+      const pr = prOf(prArg, c.pr?.repo || (await repoSlug($)))
+      if (!pr) warnings.push(`${prArg} isn't a PR: pass its URL or its number.`)
+      else if (c.pr?.number !== pr.number || c.pr?.repo !== pr.repo) {
+        c.pr = pr
+        c.court = null
+        said.push({ actor: 'DM', text: `named the quest's PR: #${pr.number}` })
+      }
+    }
+    let court: Court = c.court ?? blankCourt()
+    const known = (id: string) => court.comments.some(x => x.id === id)
+    if (Array.isArray(a.rulings)) {
+      const made: string[] = []
+      for (const x of a.rulings) {
+        if (typeof x !== 'object' || x === null) continue
+        const r = x as Record<string, unknown>
+        const id = str(r.id, 10)
+        const verdict = VERDICTS.find(v => v === r.verdict)
+        const why = str(r.why, 300)
+        const cite = str(r.cite, 200)
+        if (!known(id)) warnings.push(`There's no comment ${id || '(blank)'} at the Court.`)
+        else if (!verdict) warnings.push(`${id}: rule fix, answer, pushback or player.`)
+        else if (!why) warnings.push(`${id}: a ruling needs its reason.`)
+        else if (verdict === 'pushback' && !cite) warnings.push(`${id}: a push back needs what shows the comment is wrong (cite): a path and line, the spec, a test.`)
+        else {
+          const prior = court.rulings.find(y => y.id === id)
+          const ruling: CourtRuling = { id, verdict, why, cite, ...(prior?.decision ? { decision: prior.decision, words: prior.words ?? '' } : {}) }
+          court = { ...court, rulings: [...court.rulings.filter(y => y.id !== id), ruling] }
+          made.push(`${id} ${verdict === 'pushback' ? 'push back' : verdict === 'player' ? "the player's call" : verdict}`)
+        }
+      }
+      if (made.length) said.push({ actor: 'Wizard', text: `ruled at the Court: ${made.join(', ')}` })
+    }
+    if (a.decide && typeof a.decide === 'object') {
+      const d = a.decide as Record<string, unknown>
+      const id = str(d.id, 10)
+      const decision = DECISIONS.find(v => v === d.decision)
+      const words = str(d.words, 300)
+      if (!known(id)) warnings.push(`There's no comment ${id || '(blank)'} at the Court.`)
+      else if (!decision) warnings.push(`${id}: the player's call is fix, answer, pushback or drop.`)
+      else {
+        const prior = court.rulings.find(y => y.id === id)
+        const ruling: CourtRuling = { ...(prior ?? { id, verdict: 'player' as Verdict, why: 'The player called it before the Wizard ruled.', cite: '' }), decision: decision as Decision, words }
+        court = { ...court, rulings: [...court.rulings.filter(y => y.id !== id), ruling] }
+        said.push({ actor: 'DM', text: `⚖ the player called ${id}: ${decision}${words ? `, “${words}”` : ''}` })
+      }
+    }
+    if (a.fixed && typeof a.fixed === 'object') {
+      const f = a.fixed as Record<string, unknown>
+      const commit = str(f.commit, 80)
+      const ids = (Array.isArray(f.ids) ? f.ids : []).map(x => str(x, 10)).filter(Boolean)
+      const ok = ids.filter(id => known(id) && finalOf(court, id) === 'fix')
+      for (const id of ids.filter(id => !ok.includes(id))) warnings.push(`${id} isn't ruled fix, so it wasn't recorded as fixed.`)
+      if (!commit) warnings.push('A fix needs its commit.')
+      else if (ok.length) {
+        court = { ...court, fixed: [...court.fixed.filter(x => !ok.includes(x.id)), ...ok.map(id => ({ id, commit }))] }
+        said.push({ actor: 'Fighter', text: `fixed ${ok.join(', ')} in ${commit}` })
+      }
+    }
+    if (Array.isArray(a.answered)) {
+      const ids = a.answered.map(x => str(x, 10)).filter(id => known(id) && !court.answered.includes(id))
+      if (ids.length) {
+        court = { ...court, answered: [...court.answered, ...ids] }
+        said.push({ actor: 'Bard', text: `answered ${ids.join(', ')} at the Court` })
+      }
+    }
+    c.court = court
+    await update($, campaign, () => c)
+    for (const s of said) await log($, s.actor, 'campaign', s.text)
+    if (said.length) openPane($)
+    // A read, or a PR just named: look at GitHub now.
+    const wrote = a.rulings !== undefined || a.decide !== undefined || a.fixed !== undefined || a.answered !== undefined
+    const news = !wrote ? await checkPr($, true) : ''
+    const now = (await read($, campaign)) ?? c
+    const lines = [
+      ...(now.pr ? [] : ['No PR is known for this quest yet. It is picked up when gh pr create runs, or name it here with pr.']),
+      ...(wrote ? [] : courtLines(now.court ?? blankCourt(), now.pr)),
+      ...(news ? [news] : []),
+      ...(now.pr?.state === 'open' || !now.pr ? [`Next: ${courtNext(now.court ?? blankCourt())}`] : []),
+      ...warnings.map(w => `Warning: ${w}`),
+    ]
+    if (wrote && said.length) lines.unshift(`Recorded. ${said.map(s => s.text).join('; ')}.`)
+    return { result: lines.join('\n') }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
+
   on('tool.run', { tool: 'mcp__dungeons__herald' }, async ($, e) => {
     const a = e as unknown as Record<string, unknown>
     const prog = await read($, progress)
@@ -3749,7 +4143,8 @@ export const register: Register = (on, options) => {
                     check: str(m.check, 240),
                     linear: str(m.linear, 160),
                     status: reachedBefore.has(id) ? 'reached' : 'open',
-                    routes,
+                    // A route a quest rated stays through a redraw.
+                    routes: [...(oldMs?.routes ?? []).filter(r => typeof r.odds === 'number' && !routes.some(n => n.name === r.name)), ...routes].slice(0, 4),
                   }
                 })
         if (status === 'fog' && rawMilestones.length > 0) warnings.push(`${name} is under fog, so its milestones were left off the map.`)
@@ -3789,7 +4184,7 @@ export const register: Register = (on, options) => {
     const current = arcs.find(arc => arc.status === 'current')
     await log(
       $,
-      'DM',
+      (e as { agentId?: string }).agentId ? 'Cartographer' : 'DM',
       'map',
       `${before ? 'redrew' : 'drew'} the campaign map for **${map.campaign}**: ${arcs.length} arcs${current ? `, now in ${current.name}` : ''}${map.source ? ` (from ${map.source})` : ''}`,
     )
@@ -3801,8 +4196,9 @@ export const register: Register = (on, options) => {
         return `${arc.name} [${label}]${arc.villain ? `, villain: ${arc.villain}` : ''}${ms ? `: ${ms}` : ''}`
       }),
       ...warnings.map(w => `Warning: ${w}`),
-      'At the tavern door, link each quest to the milestone it moves with campaign_update milestone, or call it a side quest.',
+      'At the tavern door, link each quest to the milestone it moves with campaign_update milestone, or call it a side quest. Its DC rates it as the route there.',
     ]
+    await pushShare($)
     return { result: lines.join('\n') }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
 
@@ -3842,16 +4238,18 @@ export const register: Register = (on, options) => {
     } else {
       $.ui.toast(`Milestone reached: ${ms.name}.`)
     }
+    await update($, campaign, c => (c && c.ask === id ? { ...c, ask: '' } : c))
     const arcDone = arc.milestones.every(m => m.id === id || m.status === 'reached')
+    // The map keeps itself: the next arc is drawn, and a shared map is pushed.
+    const redrawn = arcDone ? await redrawMap($, (await read($, campaignMap)) ?? map, arc) : ''
+    await pushShare($)
     return {
       result: [
         `Milestone reached: ${ms.name}.`,
         next
           ? `LEVEL UP from a milestone: level ${from.level} → ${next.level} (${next.title}). Unlocked: ${next.note}. Tell the player.`
           : 'The party is already at the highest level.',
-        arcDone
-          ? `That was the last milestone of ${arc.name}. The arc is complete: hold a Round Table over the whole arc, then go back to the war table (dungeons:war-table) to redraw the map. The next arc becomes current and the one after it comes out of the fog.`
-          : 'Hold a Round Table over the route that got you here, and review the next milestone\'s routes.',
+        arcDone ? `${redrawn} Hold a Round Table over the whole arc.` : 'Hold a Round Table over the route that got you here.',
       ].join('\n'),
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'dungeons: the dice table hit an error. Try the call again.' }))
@@ -3894,7 +4292,8 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('agent.spawn', async ($, e, next) => {
-    const type = e.subagentType
+    // The plugin's own spawns can arrive with the Agent tool's spelling.
+    const type = e.subagentType ?? (e as { subagent_type?: string }).subagent_type ?? ''
     if (!type.startsWith(`${PLUGIN}:`) || e.resume || e.fork) return next(e)
     const cls = classKey(type)
     const no = await refusal($, cls, e.prompt)
@@ -3966,10 +4365,14 @@ export const register: Register = (on, options) => {
     // model the DM names for the dispatch wins.
     if (cur && cls === 'cleric') model = e.model ?? fighterGear(mendingDc(cur)).model
     const ci = cur?.circle ?? null
+    // At the Court each class gets its part of the review: the Wizard the comments
+    // to rule on, the Fighter the ones ruled fix, the Bard the ones to answer.
+    const court = cur?.stage === 'court' ? (cur.court ?? null) : null
+    if (court) extra.push(cls === 'wizard' ? wizardCourtBrief(court) : cls === 'fighter' ? fighterCourtBrief(court) : cls === 'bard' ? bardCourtBrief(court) : '')
     if (cur && cls === 'wizard') {
       // A Wizard sent in while the Circle sits takes the next seat, on Sonnet, blind.
       if (e.prompt.includes('## The Circle of Wizards: seat')) model = 'sonnet'
-      else if (ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
+      else if (!court && ci && !ci.ruling && !ci.skipped && ci.seated < ci.size) {
         const seat = ci.seated + 1
         await update($, campaign, x => (x && x.circle ? { ...x, circle: { ...x.circle, seated: seat } } : x))
         extra.push(seatBrief(cur, seat, ci.size))
@@ -4048,13 +4451,50 @@ export const register: Register = (on, options) => {
       }
     }
     const ran = await next(e)
-    if ((await read($, campaign)) !== null && /\bgit\s+commit\b/.test(e.command) && ran.deny === undefined && ran.isError !== true) {
+    const okRun = ran.deny === undefined && ran.isError !== true
+    const c1 = await read($, campaign)
+    if (c1 !== null && okRun) {
+      const out = JSON.stringify(ran.result ?? '')
+      // The quest's PR, as it opens: the Court watches it from here.
+      if (/\bgh\s+pr\s+create\b/.test(e.command)) {
+        const pr = prOf(out)
+        if (pr && c1.pr?.url !== pr.url) {
+          await update($, campaign, c => (c ? { ...c, pr, court: null } : c))
+          await log($, 'Party', 'campaign', `opened PR #${pr.number}: the Court sits when people review it`)
+        }
+      }
+      // A reply posted in a line comment's thread answers that comment.
+      const reply = /pulls\/\d+\/comments\/(\d+)\/replies/.exec(e.command)
+      if (reply && c1.court) {
+        const hit = c1.court.comments.find(x => x.source === 'inline' && x.gh === reply[1])
+        if (hit && !c1.court.answered.includes(hit.id)) {
+          await update($, campaign, c => (c && c.court ? { ...c, court: { ...c.court, answered: [...c.court.answered, hit.id] } } : c))
+          await log($, 'Bard', 'campaign', `answered ${hit.id} at the Court`)
+        }
+      }
+      if (/\bgh\s+pr\s+merge\b/.test(e.command)) await checkPr($, true)
+    }
+    if (c1 !== null && /\bgit\s+commit\b/.test(e.command) && okRun) {
       const msg = /-m\s+(?:"([^"]+)"|'([^']+)')/.exec(e.command)
       const subject = cut((msg?.[1] ?? msg?.[2] ?? 'a commit').split('\n')[0] ?? 'a commit', 100)
       await update($, campaign, c => (c ? { ...c, savePoint: subject } : c))
       await log($, 'Party', 'save', `cleared a room and left a save point: ${subject}`)
     }
     return ran
+  }).catch(($, e, next) => next(e))
+
+  // In the crawl and at the Court the Fighter writes the code, not the DM.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const no = await editRefusal($, e.agentId, e.file_path)
+    return no ? { deny: no } : next(e)
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const no = await editRefusal($, e.agentId, e.file_path)
+    return no ? { deny: no } : next(e)
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
+    const no = await editRefusal($, e.agentId, e.notebook_path)
+    return no ? { deny: no } : next(e)
   }).catch(($, e, next) => next(e))
 
   // --- The roll on its tool row -------------------------------------------
@@ -4090,6 +4530,7 @@ export const register: Register = (on, options) => {
     const fileError = await read($, ledgerFileError)
     const roundNow = await read($, round)
     const prog = await read($, progress)
+    const askedOf = c?.ask ? milestoneOf(await read($, campaignMap), c.ask) : undefined
     const lvl = levelOf(prog.xp)
     const nextLvl = nextLevelOf(prog.xp)
     const cols = e.props.bodyColumns
@@ -4744,6 +5185,24 @@ export const register: Register = (on, options) => {
               </Text>
             )}
             {c.circle.ruling && <Text dimColor> · trial of {c.circle.ruling.trial.length}</Text>}
+          </Text>
+        )}
+
+        {/* The Court on the quest's PR, and a milestone waiting on the player */}
+        {c !== null && c.pr && (
+          <Text wrap="truncate-end">
+            <Text bold>PR #{c.pr.number} </Text>
+            <Text color={c.pr.state === 'merged' ? 'success' : c.pr.state === 'closed' ? 'warning' : undefined}>{c.pr.state}</Text>
+            {c.court && c.court.comments.length > 0 && (
+              <Text dimColor>
+                {' '}· {c.court.comments.length} comments · {unruled(c.court).length} to rule · {toFix(c.court).length} to fix · {c.court.answered.length} answered
+              </Text>
+            )}
+          </Text>
+        )}
+        {c !== null && c.ask && (
+          <Text color="warning" wrap="truncate-end">
+            Waiting on your word: is {askedOf?.name ?? c.ask} reached?
           </Text>
         )}
 

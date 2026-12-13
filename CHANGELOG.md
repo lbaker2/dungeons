@@ -2,6 +2,20 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.11.0 (2026-12-12)
+
+**New**
+- **The Court runs itself, and each class keeps to its part.** The plugin picks up the quest's PR when `gh pr create` opens it, reads it whenever the player writes, and opens the Court when review comments arrive (Copilot's included): nobody has to tell the DM a review came in. The **Wizard** now rules on each comment, after reading the code: fix, answer (a reply, no code), push back (why it's wrong for this code, citing what shows it), or the player's call. The **Fighter** fixes only what's ruled fix, and is held at the door until every comment has a ruling. The **Bard** drafts every reply from the rulings and commits. The player makes the calls put to them and approves each reply. Each class gets its part of the review in its brief. The new `court` tool records rulings, the player's calls, fixes and replies; a reply posted in a line comment's thread is marked answered on its own, and the plugin sees the merge. The DM only routes, where it used to sort the comments itself.
+- **The DM keeps its hands off the code in the crawl and at the Court.** Its own edits to the project's files there are refused, with where the change should go instead. Files under `.dungeons/` stay open to it, and a subagent's edits are untouched.
+- **The map keeps itself.** The Cartographer now records the map from Linear itself, names the land, and leaves routes unrated, so the DM no longer handles Linear drafts or `map_update`. A quest heading to a milestone becomes the rated route there, from its DC, and keeps its rating through redraws. When an arc's last milestone falls, the plugin sends the Cartographer to draw the next arc. After a quest result, a milestone or a redraw, it sends the Cartographer to push a shared map.
+- **A milestone is reached only on the player's word.** When a quest that moves a milestone is won and its PR merges, the plugin gives the DM the question to ask, in so many words, and the table shows it waiting.
+
+**Changed**
+- **`campaign_update` answers a write with what changed**, in two or three lines, instead of the whole table each time. Call it with no fields for the whole table.
+
+**Fixed**
+- **The plain-words check sees through command wrappers.** A commit, PR or reply run through `rtk`, `env`, `command`, `time`, `nice` or `nohup` was missed; now it's checked like any other.
+
 ## 0.10.4 (2026-12-12)
 
 **Fixed**

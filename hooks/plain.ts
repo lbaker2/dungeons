@@ -24,10 +24,11 @@ const TERMS: { pattern: RegExp; plain: string }[] = [
 ]
 
 // Commands that publish text people outside the game read, as a command runs:
-// at the start of a line or after &&, || or ;, after any VAR=value prefixes.
-// The same words inside a script, a string or another command's heredoc
-// publish nothing.
-const LEAD = String.raw`^\s*(?:\w+=\S*\s+)*`
+// at the start of a line or after &&, || or ;, after any VAR=value prefixes
+// and wrappers that run the command as given (rtk, env, command, time, nice,
+// nohup). The same words inside a script, a string or another command's
+// heredoc publish nothing.
+const LEAD = String.raw`^\s*(?:\w+=\S*\s+)*(?:(?:rtk|env|command|time|nice|nohup)\s+(?:\w+=\S*\s+)*)*`
 const PUBLISHES = [
   new RegExp(`${LEAD}gh\\s+pr\\s+(create|edit|comment|review|merge)\\b`),
   new RegExp(`${LEAD}gh\\s+issue\\s+(create|edit|comment)\\b`),
