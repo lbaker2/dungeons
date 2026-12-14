@@ -1455,7 +1455,9 @@ export const register: Register = (on, options) => {
       await update($, playing, () => ({ name: active, others: names.filter(n => n !== active), slot, session: me, underway }))
       loaded = true
       await rememberSeat($)
-      freshNote = tableNote(quest)
+      // A conversation resumed with its history knows the quest; only a new one
+      // (a /clear) gets the note.
+      freshNote = seat ? '' : tableNote(quest)
       await log($, 'DM', 'campaign', 'picked the table back up from the store after the conversation was swapped')
     } catch {
       // Left unloaded: this conversation writes nothing over the party until a session start reads it.
@@ -1591,7 +1593,9 @@ export const register: Register = (on, options) => {
     if (loaded) {
       await rememberSeat($)
       await pruneSeats($)
-      freshNote = tableNote(await read($, campaign))
+      // Only a session with no history here gets the note: a resumed one (and a
+      // host that restarts the plugin between turns) already knows the quest.
+      freshNote = seat ? '' : tableNote(await read($, campaign))
       if (seat && (active !== MAIN || slot)) await log($, 'DM', 'campaign', `took this session's campaign back up after a resume: ${active}${slot ? `, slot ${slot}` : ''}`)
     }
 
@@ -3186,6 +3190,10 @@ export const register: Register = (on, options) => {
           ? `Commissioned for the Artificer: ${approved.map(p => `${p.commission} ${p.skill}`).join(', ')}. Go to the forge (dungeons:reforge): dispatch dungeons:artificer with the commission id. Don't edit the skills yourself.`
           : '',
         added.some(x => !x.why || !x.doneWhen) ? `Commissions missing why or done-when: ${added.filter(x => !x.why || !x.doneWhen).map(x => x.id).join(', ')}. The Artificer crafts better from the reason and the test: ask the player for them.` : '',
+        // A won quest's conversation is spent: the next quest starts cheaper in a fresh one.
+        c?.completed
+          ? 'Once the forge and the Court are done, suggest the player run /clear before the next quest: the plugin keeps the table, the party and the ledger, and a fresh conversation costs far less on every turn.'
+          : '',
       ]
         .filter(Boolean)
         .join('\n'),

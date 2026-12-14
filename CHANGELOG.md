@@ -2,6 +2,14 @@
 
 Claude Code updates an installed plugin only when this version changes, so every release bumps `version` in `.claude-plugin/plugin.json`.
 
+## 0.12.1 (2026-12-13)
+
+**Fixed**
+- **The table note comes only to a new conversation.** The note naming the campaign and quest was added to the first message after every plugin start, and some hosts restart the plugin between turns, so the DM was told to re-read the table and reload the campaign skill on message after message. Now only a conversation with no history here gets it (a `/clear`, or a fresh terminal); a resumed one already knows the quest.
+
+**New**
+- **A fresh start after each quest.** Once a won quest's Round Table is recorded, the DM suggests you run `/clear` before the next quest: the plugin keeps the table, the party and the ledger, and a fresh conversation costs far less on every turn.
+
 ## 0.12.0 (2026-12-13)
 
 **New**

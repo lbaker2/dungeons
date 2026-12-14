@@ -2006,8 +2006,25 @@ test('a session quit and resumed takes up its own campaign again, and the first 
   // A session quiet for a month is let go.
   expect(store.get('seat:/repo:sess-old')).toBeUndefined()
   expect(store.get('seat:/repo:sess-R')).toMatchObject({ campaign: 'billing' })
+  // A resumed conversation has its history: no note.
   await $.prompt.submit({ text: 'Where were we?' } as never)
-  expect(context.join('\n')).toMatch(/this session plays the campaign "billing": "Refund flow", at the Crawl stage/)
+  expect(context.join('\n')).not.toMatch(/this session plays the campaign/)
+})
+
+test('a session with no history here gets one note on its first message saying where the table stands', async ($, on) => {
+  on('session.id', () => ({ value: 'sess-new' }))
+  let context: readonly string[] = []
+  on('prompt.submit', (_, e) => {
+    context = e.context ?? []
+    return { text: e.text }
+  })
+  sharedEngine(on, {
+    'progress:/repo': { xp: 400, skills: [], history: [], levelUp: null, classes: {}, roundTables: [] },
+    'campaign:/repo': { quest: 'Refund flow', stage: 'crawl', questDc: 12 },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'Where were we?' } as never)
+  expect(context.join('\n')).toMatch(/this session plays the campaign "main": "Refund flow", at the Crawl stage/)
   // Once: the next message carries no note.
   await $.prompt.submit({ text: 'Go on.' } as never)
   expect(context.join('\n')).not.toMatch(/this session plays the campaign/)
@@ -2045,4 +2062,15 @@ test('a long report is filed whole and the DM gets its Report block; reports rea
   expect(delivered.at(-1)).toBe('## Report\nDone: nothing to spike.')
   await report('dungeons:bard', `## The PR\n${evidence}`)
   expect(delivered.at(-1)).toBe(`## The PR\n${evidence}`)
+})
+
+test('after a won quest the Round Table suggests a fresh conversation; after a lost one it does not', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const table = () => $.tool.call({ tool: 'mcp__dungeons__round_table', seats: [{ seat: 'Fighter', says: 'x', worked: 'y' }] } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__campaign_update', quest: 'Invites', questDc: 8 } as never)
+  await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'defeat', retro: 'The mailer was not configured in test; equip the mail skill next time.' } as never)
+  expect(String((await table()).result)).not.toMatch(/\/clear/)
+  await $.tool.call({ tool: 'mcp__dungeons__quest_result', outcome: 'victory', merged: true } as never)
+  expect(String((await table()).result)).toMatch(/suggest the player run \/clear before the next quest/)
 })
